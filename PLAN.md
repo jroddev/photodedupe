@@ -64,8 +64,9 @@ Cache hit: same path, same size, |mtime_sec difference| <= 2. No inode in the ke
 ## Keep recommendation (lexicographic, transparent, shown in UI)
 
 1. Inside an organised tree (when the user provided one) — first key, per owner's rule.
-2. Earliest date: EXIF `DateTimeOriginal` if present, else a 4-digit year found in the path/filename,
-   else file mtime.
+2. EXIF `DateTimeOriginal` only: when both have it, the earlier one wins; when only one has it,
+   the one with EXIF wins (originals carry metadata; messenger/dump copies usually strip it);
+   when neither has it the key ties. Path year and file mtime are **not** used for ranking.
 3. Larger pixel count (images within ~5% of the max are treated as equal on this key).
 4. Larger file size (less recompression).
 5. Cleaner path first, then **more specific path**: junk markers outrank depth, so a path with

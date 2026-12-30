@@ -100,7 +100,8 @@ pub fn year_in_path(path: &Path) -> Option<i64> {
     None
 }
 
-/// Earliest-date key: EXIF DateTimeOriginal, else a 4-digit year in the path, else mtime.
+/// Display/debug date info (not used for keep ranking): EXIF DateTimeOriginal, else a 4-digit
+/// year in the path, else mtime.
 pub fn date_info(rec: &ImageRecord) -> DateInfo {
     if let Some(exif_dt) = &rec.exif_dt
         && let Some(ts) = parse_normalized_dt(exif_dt)
@@ -213,6 +214,30 @@ fn path_rank_cmp(a: &Path, b: &Path) -> Ordering {
     qa.junk.cmp(&qb.junk).then_with(|| qb.depth.cmp(&qa.depth))
 }
 
+/// EXIF DateTimeOriginal timestamp for ranking. Path year and mtime are deliberately ignored.
+fn exif_ts(rec: &ImageRecord) -> Option<i64> {
+    rec.exif_dt.as_deref().and_then(parse_normalized_dt)
+}
+
+/// Date key: both EXIF -> earlier wins; exactly one EXIF -> the one with EXIF wins; neither ties.
+fn date_rank_cmp(a: &ImageRecord, b: &ImageRecord) -> Ordering {
+    match (exif_ts(a), exif_ts(b)) {
+        (Some(at), Some(bt)) => at.cmp(&bt),
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => Ordering::Equal,
+    }
+}
+
+/// Reason label for an EXIF DateTimeOriginal: `YYYY-MM-DD HH:MM`.
+fn exif_label(dt: &str) -> String {
+    if dt.len() == 19 && dt.as_bytes().get(16) == Some(&b':') {
+        dt[..16].to_string()
+    } else {
+        dt.to_string()
+    }
+}
+
 fn pixel_tier(rec: &ImageRecord, max_pixels: u64) -> u8 {
     let px = rec.pixel_count();
     if max_pixels == 0 || (px as f64) >= (max_pixels as f64) * (1.0 - PIXEL_COUNT_TIE_TOLERANCE) {
@@ -226,7 +251,7 @@ fn rank_cmp(a: &ImageRecord, b: &ImageRecord, max_pixels: u64, org: Option<&Path
     let ao = a.in_tree(org);
     let bo = b.in_tree(org);
     bo.cmp(&ao)
-        .then_with(|| date_info(a).ts.cmp(&date_info(b).ts))
+        .then_with(|| date_rank_cmp(a, b))
         .then_with(|| pixel_tier(a, max_pixels).cmp(&pixel_tier(b, max_pixels)))
         .then_with(|| b.size.cmp(&a.size))
         .then_with(|| path_rank_cmp(&a.path, &b.path))
@@ -248,15 +273,15 @@ pub fn keep_reason(
     if win_org != other_org && win_org {
         return "in organised tree".to_string();
     }
-    let wi = date_info(winner);
-    let oi = date_info(other);
-    if wi.ts != oi.ts {
-        let kind = match wi.source {
-            DateSource::Exif => "EXIF DateTimeOriginal",
-            DateSource::PathYear => "path year",
-            DateSource::Mtime => "mtime",
-        };
-        return format!("earliest date ({kind} {})", wi.label);
+    match (exif_ts(winner), exif_ts(other)) {
+        (Some(wt), Some(ot)) if wt != ot => {
+            let label = winner.exif_dt.as_deref().map(exif_label).unwrap_or_default();
+            return format!("earliest EXIF DateTimeOriginal ({label})");
+        }
+        (Some(_), None) => {
+            return "has EXIF capture date (other copy has none)".to_string();
+        }
+        _ => {}
     }
     if pixel_tier(winner, max_pixels) != pixel_tier(other, max_pixels) {
         return format!(
@@ -492,18 +517,17 @@ mod tests {
 
     #[test]
     fn more_specific_path_wins_and_junk_loses() {
-        // Same date/pixels/size: deeper (more specific) path wins.
-        let ts = util::days_from_civil(2015, 1, 1) * 86400;
+        // Neither has EXIF (path year and mtime differ too): date key ties, deeper path wins.
         let shallow = ImageRecord {
-            mtime_sec: ts,
+            mtime_sec: 1_000_000_000,
             ..rec("/photos/holidays/photo.jpg", "shallow", 0, 100, 100, 100)
         };
         let year = ImageRecord {
-            mtime_sec: ts,
+            mtime_sec: 1_600_000_000,
             ..rec("/photos/holidays/2015/photo.jpg", "year", 0, 100, 100, 100)
         };
         let deeper = ImageRecord {
-            mtime_sec: ts,
+            mtime_sec: 1_700_000_000,
             ..rec(
                 "/photos/holidays/2015/nz/photo.jpg",
                 "deeper",
@@ -586,7 +610,7 @@ mod tests {
         };
         let (win, reason) = recommend_keep(&[c.clone(), a.clone()], Some(org));
         assert_eq!(win.path, a.path);
-        assert!(reason.contains("earliest date"));
+        assert!(reason.contains("earliest EXIF DateTimeOriginal"), "{reason}");
 
         // pixel count within 5% is treated as equal -> larger size wins
         let big = rec("/org/big.jpg", "big", 0, 1000, 1000, 500);
@@ -600,6 +624,94 @@ mod tests {
         let (win, reason) = recommend_keep(&[small_px, big.clone()], Some(org));
         assert_eq!(win.path, big.path);
         assert!(reason.contains("larger pixel count"));
+    }
+
+    #[test]
+    fn keep_date_is_exif_datetime_original_only() {
+        // Both have EXIF: earlier EXIF wins even if the later one has a deeper/cleaner path.
+        let earlier = ImageRecord {
+            exif_dt: Some("2012-07-14 10:22:33".into()),
+            ..rec("/photos/plain.jpg", "earlier", 0, 100, 100, 100)
+        };
+        let later_deeper = ImageRecord {
+            exif_dt: Some("2013-07-14 10:22:33".into()),
+            ..rec(
+                "/photos/holidays/2013/nz/later.jpg",
+                "later",
+                0,
+                100,
+                100,
+                100,
+            )
+        };
+        let (win, reason) = recommend_keep(&[later_deeper.clone(), earlier.clone()], None);
+        assert_eq!(win.path, earlier.path);
+        assert_eq!(reason, "earliest EXIF DateTimeOriginal (2012-07-14 10:22)");
+
+        // Exactly one has EXIF: the EXIF record wins even against a deeper junk copy whose
+        // path year and mtime look earlier.
+        let with_exif = ImageRecord {
+            exif_dt: Some("2015-07-01 12:00:00".into()),
+            ..rec(
+                "/photos/holidays/2015/nz/photo.jpg",
+                "with-exif",
+                0,
+                100,
+                100,
+                100,
+            )
+        };
+        let no_exif_whatsapp = ImageRecord {
+            mtime_sec: util::days_from_civil(2010, 1, 1) * 86400,
+            ..rec(
+                "/photos/2014/WhatsApp/photo.jpg",
+                "no-exif",
+                0,
+                100,
+                100,
+                100,
+            )
+        };
+        let (win, reason) = recommend_keep(
+            &[no_exif_whatsapp.clone(), with_exif.clone()],
+            None,
+        );
+        assert_eq!(win.path, with_exif.path);
+        assert_eq!(reason, "has EXIF capture date (other copy has none)");
+
+        // Neither has EXIF: date key ties and path specificity decides
+        // (holidays/2015/nz > holidays/2015 > holidays).
+        let a = rec("/photos/holidays/photo.jpg", "a", 0, 100, 100, 100);
+        let b = rec("/photos/holidays/2015/photo.jpg", "b", 0, 100, 100, 100);
+        let c = rec("/photos/holidays/2015/nz/photo.jpg", "c", 0, 100, 100, 100);
+        let (win, reason) = recommend_keep(&[a.clone(), b.clone()], None);
+        assert_eq!(win.path, b.path);
+        assert!(reason.contains("more specific path"), "{reason}");
+        let (win, reason) = recommend_keep(&[b.clone(), c.clone()], None);
+        assert_eq!(win.path, c.path);
+        assert!(reason.contains("more specific path"), "{reason}");
+
+        // Same EXIF date with different path years (2012 vs 2016): path year must not act as
+        // the date; the date key ties and deeper path specificity decides instead.
+        let dir_2012 = ImageRecord {
+            exif_dt: Some("2015-06-01 09:30:00".into()),
+            ..rec("/photos/2012/photo.jpg", "p2012", 0, 100, 100, 100)
+        };
+        let dir_2016 = ImageRecord {
+            exif_dt: Some("2015-06-01 09:30:00".into()),
+            ..rec(
+                "/photos/2016/holidays/photo.jpg",
+                "p2016",
+                0,
+                100,
+                100,
+                100,
+            )
+        };
+        let (win, reason) = recommend_keep(&[dir_2012.clone(), dir_2016.clone()], None);
+        assert_eq!(win.path, dir_2016.path);
+        assert!(reason.contains("more specific path"), "{reason}");
+        assert!(!reason.contains("EXIF"), "{reason}");
     }
 
     #[test]
