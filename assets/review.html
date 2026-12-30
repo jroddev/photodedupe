@@ -125,8 +125,19 @@
     min-width: 0;
   }
   .record.suggested { border-color: var(--good); }
+  .record.kept { box-shadow: inset 0 0 0 1px rgba(47,143,91,0.55); }
   .keep-toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; }
   .keep-toggle input { accent-color: var(--accent-2); }
+  .keep-hint { color: var(--muted); font-size: 12px; }
+  .mode-toggle.active { border-color: var(--accent); color: #fff; }
+  .dest {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .thumb {
     width: 100%;
     height: 190px;
@@ -142,6 +153,21 @@
   .moved-badge { background: #2b2d3a; color: var(--muted); }
   .path { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; word-break: break-all; color: #d5d8de; }
   .info { color: var(--muted); font-size: 12px; }
+
+  #action-result {
+    margin: 14px auto 0;
+    max-width: 1400px;
+    padding: 10px 18px;
+    background: var(--panel);
+    border: 1px solid var(--good);
+    border-radius: var(--radius);
+  }
+  .result-title { font-weight: 600; margin-bottom: 6px; }
+  .result-moves { margin: 0 0 8px; padding-left: 18px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; color: #d5d8de; }
+  .result-moves li { margin: 2px 0; word-break: break-all; }
+  .result-undo { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--muted); font-size: 12px; }
+  .result-undo code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #d5d8de; word-break: break-all; }
+  .result-undo button { padding: 3px 9px; font-size: 12px; }
 
   #toast {
     position: fixed;
@@ -229,6 +255,7 @@
   <button class="tab" data-tab="near">Near <span class="count" id="count-near"></span></button>
   <span id="tab-actions"></span>
 </div>
+<section id="action-result" class="hidden"></section>
 <main id="groups"></main>
 <div id="toast"></div>
 
@@ -251,7 +278,10 @@
   <div class="help-panel">
     <h2>Keyboard shortcuts</h2>
     <table>
-      <tr><td class="k">1 – 9</td><td>Toggle keep for record n in the active group</td></tr>
+      <tr><td class="k">Click keep</td><td>Make that photo the only keep (single-select)</td></tr>
+      <tr><td class="k">Shift + click</td><td>Add/remove a keep without clearing the others</td></tr>
+      <tr><td class="k">1 – 9</td><td>Make record n the only keep in the active group</td></tr>
+      <tr><td class="k">Shift + 1 – 9</td><td>Add/remove record n as a keep (multi-keep)</td></tr>
       <tr><td class="k">Enter</td><td>Confirm active group (moves non-kept)</td></tr>
       <tr><td class="k">s</td><td>Skip active group</td></tr>
       <tr><td class="k">z</td><td>Undo last action</td></tr>
@@ -275,6 +305,8 @@
   var currentTab = 'exact';
   var activeGroupId = null;
   var selections = new Map();
+  var multiModes = new Map();
+  var lastResult = null;
   var lightboxState = null;
   var toastTimer = null;
 
@@ -373,6 +405,73 @@
     return s;
   }
 
+  function selectionFor(g) {
+    var set = selections.get(g.id);
+    if (!set) {
+      set = initialSelection(g);
+      selections.set(g.id, set);
+    }
+    return set;
+  }
+
+  function isMulti(g) { return !!multiModes.get(g.id); }
+
+  /// Single-select default: make `recId` the only keep. Already-sole-keep stays kept.
+  function selectSoleKeep(g, recId) {
+    var set = selectionFor(g);
+    set.clear();
+    set.add(recId);
+  }
+
+  /// Toggle add/remove without clearing others, but never drop below one keep.
+  function toggleKeepId(g, recId) {
+    var set = selectionFor(g);
+    if (set.has(recId)) {
+      if (set.size > 1) set.delete(recId);
+    } else {
+      set.add(recId);
+    }
+  }
+
+  function movesForGroup(g) {
+    var set = selectionFor(g);
+    return g.records.filter(function (r) { return !set.has(r.id); });
+  }
+
+  function confirmLabel(g) {
+    var moves = movesForGroup(g).length;
+    var root = g.dedupe_root || (session && session.dedupe_root) || '';
+    if (moves === 0) return 'Confirm — keep all (nothing to move)';
+    return 'Confirm — move ' + moves + ' file' + (moves === 1 ? '' : 's') + ' to ' + root;
+  }
+
+  function keepHintText(g) {
+    return isMulti(g)
+      ? 'Multi-keep mode: click checkboxes to keep more than one'
+      : 'Click a photo to keep it · Shift-click to keep more than one';
+  }
+
+  function refreshGroupCard(g) {
+    if (!g) return;
+    var card = document.querySelector('.group-card[data-group-id="' + g.id + '"]');
+    if (!card) return;
+    var set = selectionFor(g);
+    card.querySelectorAll('input.keep-check').forEach(function (cb) {
+      cb.checked = set.has(cb.getAttribute('data-record-id'));
+    });
+    card.querySelectorAll('.record[data-record-id]').forEach(function (recEl) {
+      var id = recEl.getAttribute('data-record-id');
+      var kept = set.has(id);
+      recEl.classList.toggle('kept', kept);
+      var dest = recEl.querySelector('.dest');
+      if (dest) dest.classList.toggle('hidden', kept);
+    });
+    var btn = card.querySelector('.confirm-btn');
+    if (btn) btn.textContent = confirmLabel(g);
+    var hint = card.querySelector('.keep-hint');
+    if (hint) hint.textContent = keepHintText(g);
+  }
+
   function syncSelections(force) {
     if (!session) return;
     session.groups.forEach(function (g) {
@@ -455,7 +554,7 @@
       'data-group-id': g.id
     });
     card.addEventListener('click', function (e) {
-      if (e.target.closest('button,input,a,img')) return;
+      if (e.target.closest('button,input,a,img,label')) return;
       if (activeGroupId !== g.id) {
         activeGroupId = g.id;
         render();
@@ -468,15 +567,26 @@
     meta.appendChild(el('span', { class: 'state-badge state-' + g.state }, [g.state]));
     if (g.state === 'open') {
       meta.appendChild(el('span', { class: 'reclaim' }, ['reclaimable ' + fmtBytes(groupReclaimable(g))]));
+      meta.appendChild(el('span', { class: 'keep-hint' }, [keepHintText(g)]));
     }
     head.appendChild(meta);
 
     if (g.state === 'open') {
       var actions = el('div', { class: 'group-actions' });
-      var confirmBtn = el('button', { class: 'primary', title: 'Confirm (Enter)' }, ['Confirm']);
+      var multiBtn = el('button', {
+        class: 'mode-toggle' + (isMulti(g) ? ' active' : ''),
+        title: 'Switch this group to checkbox mode to keep more than one'
+      }, [isMulti(g) ? 'Multi-keep: on' : 'Keep more than one']);
+      multiBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        multiModes.set(g.id, !isMulti(g));
+        render();
+      });
+      var confirmBtn = el('button', { class: 'primary confirm-btn', title: 'Confirm (Enter)' }, [confirmLabel(g)]);
       confirmBtn.addEventListener('click', function (e) { e.stopPropagation(); confirmGroup(g.id); });
       var skipBtn = el('button', { title: 'Skip (s)' }, ['Skip']);
       skipBtn.addEventListener('click', function (e) { e.stopPropagation(); skipGroup(g.id); });
+      actions.appendChild(multiBtn);
       actions.appendChild(confirmBtn);
       actions.appendChild(skipBtn);
       head.appendChild(actions);
@@ -485,18 +595,27 @@
 
     var grid = el('div', { class: 'record-grid' });
     g.records.forEach(function (rec, idx) {
-      var recEl = el('div', { class: 'record' + (rec.keep_suggested ? ' suggested' : '') });
+      var recEl = el('div', {
+        class: 'record' + (rec.keep_suggested ? ' suggested' : '') + (sel.has(rec.id) ? ' kept' : ''),
+        'data-record-id': rec.id
+      });
       var cb = el('input', {
         type: 'checkbox',
         class: 'keep-check',
         'data-record-id': rec.id,
+        title: 'Click to make this the only keep · Shift-click to keep more than one',
         checked: sel.has(rec.id),
         disabled: g.state !== 'open'
       });
-      cb.addEventListener('change', function () {
-        var set = selections.get(g.id);
-        if (!set) { set = initialSelection(g); selections.set(g.id, set); }
-        if (cb.checked) set.add(rec.id); else set.delete(rec.id);
+      cb.addEventListener('click', function (e) {
+        if (g.state !== 'open') return;
+        e.preventDefault();
+        if (e.shiftKey || isMulti(g)) {
+          toggleKeepId(g, rec.id);
+        } else {
+          selectSoleKeep(g, rec.id);
+        }
+        refreshGroupCard(g);
       });
       var toggle = el('label', { class: 'keep-toggle' });
       toggle.appendChild(cb);
@@ -532,10 +651,76 @@
       recEl.appendChild(el('div', { class: 'info' }, [
         rec.width + '×' + rec.height + ' · ' + fmtBytes(rec.size)
       ]));
+      if (rec.destination) {
+        recEl.appendChild(el('div', {
+          class: 'dest' + (sel.has(rec.id) ? ' hidden' : ''),
+          title: rec.destination
+        }, ['→ ' + rec.destination]));
+      }
       grid.appendChild(recEl);
     });
     card.appendChild(grid);
     return card;
+  }
+
+  function copyText(text) {
+    function fallback() {
+      var ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (err) { ok = false; }
+      document.body.removeChild(ta);
+      if (ok) toast('Copied undo command');
+      else toast('Copy failed — select the command manually', true);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        toast('Copied undo command');
+      }).catch(fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  function renderActionResult() {
+    var box = document.getElementById('action-result');
+    clear(box);
+    if (!lastResult) { box.classList.add('hidden'); return; }
+    box.classList.remove('hidden');
+    box.appendChild(el('div', { class: 'result-title' }, [lastResult.title]));
+    if (lastResult.moves.length) {
+      var list = el('ul', { class: 'result-moves' });
+      lastResult.moves.forEach(function (m) {
+        var li = el('li', null, []);
+        li.appendChild(el('span', { title: m.src }, [m.src]));
+        li.appendChild(document.createTextNode(' → '));
+        li.appendChild(el('span', { title: m.dst }, [m.dst]));
+        list.appendChild(li);
+      });
+      box.appendChild(list);
+    }
+    if (lastResult.undoCommand) {
+      var row = el('div', { class: 'result-undo' });
+      row.appendChild(el('span', null, ['Undo command:']));
+      row.appendChild(el('code', { class: 'undo-command' }, [lastResult.undoCommand]));
+      var copyBtn = el('button', { class: 'copy-undo', title: 'Copy undo command' }, ['Copy']);
+      copyBtn.addEventListener('click', function () { copyText(lastResult.undoCommand); });
+      row.appendChild(copyBtn);
+      box.appendChild(row);
+    }
+  }
+
+  function setActionResult(title, data) {
+    data = data || {};
+    var moves = Array.isArray(data.moved) ? data.moved : [];
+    var manifest = data.manifest || '';
+    var undoCommand = data.undo_command || (manifest ? 'photodedupe undo ' + manifest : '');
+    lastResult = { title: title, moves: moves, manifest: manifest, undoCommand: undoCommand };
+    renderActionResult();
   }
 
   function render() {
@@ -545,6 +730,7 @@
     renderSummary();
     renderTabs();
     ensureActive();
+    renderActionResult();
     var main = document.getElementById('groups');
     clear(main);
     var visible = groupsForTab(currentTab);
@@ -576,7 +762,7 @@
   async function confirmGroup(id) {
     var g = session.groups.find(function (x) { return x.id === id; });
     if (!g || g.state !== 'open') return;
-    var set = selections.get(id) || initialSelection(g);
+    var set = selectionFor(g);
     var keep = Array.from(set);
     if (!keep.length) { toast('Select at least one record to keep', true); return; }
     try {
@@ -585,7 +771,14 @@
         body: { keep: keep }
       });
       applyGroups(data.groups || [data.group], data.summary);
-      toast('Moved ' + (data.moved_files || 0) + ' file(s) to dedupe');
+      var moved = data.moved_files || 0;
+      setActionResult(
+        moved > 0
+          ? 'Moved ' + moved + ' file(s) from this group'
+          : 'Resolved group with no files moved',
+        data
+      );
+      toast('Moved ' + moved + ' file(s) to dedupe');
     } catch (err) {
       toast('Resolve failed: ' + err.message, true);
     }
@@ -608,7 +801,11 @@
     try {
       var data = await api('/api/undo', { method: 'POST', body: {} });
       applyGroups(data.groups || [], data.summary);
-      if (data.restored_count > 0) toast('Restored ' + data.restored_count + ' file(s)');
+      if (data.restored_count > 0) {
+        lastResult = null;
+        renderActionResult();
+        toast('Restored ' + data.restored_count + ' file(s)');
+      }
       else if (data.failures && data.failures.length) toast('Undo failed for ' + data.failures.length + ' file(s)', true);
       else toast('Nothing to undo');
     } catch (err) {
@@ -627,16 +824,32 @@
     });
     var ok = window.confirm(
       'Apply the suggested keep to ' + open.length + ' exact group(s)?\n' +
-      files + ' file(s) will be moved (' + fmtBytes(bytes) + ').'
+      files + ' file(s) will be moved (' + fmtBytes(bytes) + ') to ' +
+      (session.dedupe_root || 'the dedupe root') + '.'
     );
     if (!ok) return;
     try {
       var data = await api('/api/exact/bulk', { method: 'POST', body: {} });
       applyGroups(data.groups || [], data.summary);
-      toast('Moved ' + (data.moved_files || 0) + ' file(s) from ' + (data.groups_resolved || []).length + ' group(s)');
+      var moved = data.moved_files || 0;
+      var groupsDone = (data.groups_resolved || []).length;
+      setActionResult(
+        'Bulk apply: moved ' + moved + ' file(s) from ' + groupsDone + ' group(s)',
+        data
+      );
+      toast('Moved ' + moved + ' file(s) from ' + groupsDone + ' group(s)');
     } catch (err) {
       toast('Bulk apply failed: ' + err.message, true);
     }
+  }
+
+  function selectKeepByIndex(idx) {
+    var g = activeGroup();
+    if (!g || g.state !== 'open') return;
+    var rec = g.records[idx];
+    if (!rec) return;
+    selectSoleKeep(g, rec.id);
+    refreshGroupCard(g);
   }
 
   function toggleKeepByIndex(idx) {
@@ -644,11 +857,8 @@
     if (!g || g.state !== 'open') return;
     var rec = g.records[idx];
     if (!rec) return;
-    var set = selections.get(g.id);
-    if (!set) { set = initialSelection(g); selections.set(g.id, set); }
-    if (set.has(rec.id)) set.delete(rec.id); else set.add(rec.id);
-    var cb = document.querySelector('.group-card[data-group-id="' + g.id + '"] input[data-record-id="' + rec.id + '"]');
-    if (cb) cb.checked = set.has(rec.id);
+    toggleKeepId(g, rec.id);
+    refreshGroupCard(g);
   }
 
   function moveActive(delta) {
@@ -736,6 +946,13 @@
     h.classList.toggle('hidden', !show);
   }
 
+  function digitFromEvent(e) {
+    var m = /^(?:Digit|Numpad)([1-9])$/.exec(e.code || '');
+    if (m) return parseInt(m[1], 10) - 1;
+    if (e.key >= '1' && e.key <= '9') return parseInt(e.key, 10) - 1;
+    return -1;
+  }
+
   function onKeyDown(e) {
     if (e.target && /^(TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
     if (e.target && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') return;
@@ -748,7 +965,13 @@
     }
     if (e.key === '?') { toggleHelp(); e.preventDefault(); return; }
     if (e.key === 'Escape') { toggleHelp(false); return; }
-    if (e.key >= '1' && e.key <= '9') { toggleKeepByIndex(parseInt(e.key, 10) - 1); e.preventDefault(); return; }
+    var digitIdx = digitFromEvent(e);
+    if (digitIdx >= 0) {
+      if (e.shiftKey) toggleKeepByIndex(digitIdx);
+      else selectKeepByIndex(digitIdx);
+      e.preventDefault();
+      return;
+    }
     if (e.key === 'Enter') {
       var g = activeGroup();
       if (g && g.state === 'open') confirmGroup(g.id);

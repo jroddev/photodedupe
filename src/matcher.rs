@@ -7,7 +7,7 @@ use crate::grouper::recommend_keep;
 use crate::hash::{self, Perceptual};
 use crate::mih::MihIndex;
 use crate::model::{ImageRecord, ScanSummary};
-use crate::mover::{MoveRecord, RunManifest};
+use crate::mover::{MoveRecord, RunManifest, dry_run_destination};
 use crate::scanner::{self, ScanOptions};
 use crate::util;
 use anyhow::{Context, Result, bail};
@@ -333,10 +333,36 @@ pub fn run_match(opts: &MatchOptions) -> Result<MatchReport> {
     Ok(plan.into_report(opts.apply, applied, manifest))
 }
 
+/// Dry-run destinations for the exact moves `--apply` would perform (in `plan.exact` order),
+/// using the same collision-suffix policy as the real mover without touching the filesystem.
+pub fn planned_exact_destinations(plan: &MatchPlan) -> Vec<PathBuf> {
+    let mut claimed: HashMap<PathBuf, HashSet<String>> = HashMap::new();
+    let mut out = Vec::with_capacity(plan.exact.len());
+    for m in &plan.exact {
+        let base = match m.backlog.path.strip_prefix(&plan.backlog_root) {
+            Ok(rel) => plan.dedupe_root.join(rel),
+            Err(_) => plan.dedupe_root.join(
+                m.backlog
+                    .path
+                    .file_name()
+                    .unwrap_or_else(|| std::ffi::OsStr::new("unknown")),
+            ),
+        };
+        let dst = dry_run_destination(&base, &mut claimed).unwrap_or(base);
+        out.push(dst);
+    }
+    out
+}
+
 fn format_match_body(plan: &MatchPlan) -> String {
     let mut out = String::new();
     let exact_bytes: u64 = plan.exact.iter().map(|m| m.backlog.size).sum();
     let near_bytes: u64 = plan.near.iter().map(|m| m.backlog.size).sum();
+    let exact_dests: HashMap<PathBuf, PathBuf> = planned_exact_destinations(plan)
+        .into_iter()
+        .zip(plan.exact.iter().map(|m| m.backlog.path.clone()))
+        .map(|(dst, src)| (src, dst))
+        .collect();
 
     out.push_str("Flow B match\n");
     out.push_str(&format!(
@@ -384,6 +410,9 @@ fn format_match_body(plan: &MatchPlan) -> String {
                     m.backlog.path.display(),
                     m.backlog.size
                 ));
+                if let Some(dst) = exact_dests.get(&m.backlog.path) {
+                    out.push_str(&format!("      destination: {}\n", dst.display()));
+                }
             }
         }
     }
@@ -432,9 +461,10 @@ pub fn format_apply_outcome(applied: &[MoveRecord], manifest: Option<&Path>) -> 
         Some(manifest) => {
             let bytes: u64 = applied.iter().map(|r| r.size).sum();
             format!(
-                "Applied: moved {} exact duplicate(s), {} bytes (near matches left in place).\n  manifest: {}\n",
+                "Applied: moved {} exact duplicate(s), {} bytes (near matches left in place).\n  manifest: {}\n  undo: photodedupe undo {}\n",
                 applied.len(),
                 bytes,
+                manifest.display(),
                 manifest.display()
             )
         }

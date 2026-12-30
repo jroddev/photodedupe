@@ -6,7 +6,9 @@ use crate::cache::Cache;
 use crate::grouper::{self, GroupingResult};
 use crate::matcher::{MatchOptions, plan_match};
 use crate::model::{ImageRecord, ScanSummary};
-use crate::mover::{MoveRecord, RunManifest, undo};
+use crate::mover::{
+    MoveRecord, RunManifest, dry_run_destination, dry_run_preview_destination, undo,
+};
 use crate::scanner::{ScanOptions, format_scan_summary, run_scan};
 use crate::util;
 use anyhow::{Context, Result, anyhow, bail};
@@ -40,6 +42,10 @@ pub struct ReviewRecord {
     /// Content hash (also used as the thumbnail cache key). Extra field, harmless to clients.
     #[serde(default)]
     pub sha256: String,
+    /// Absolute path this record would move to if it is not kept (dry-run; collisions resolved
+    /// with the same policy the mover uses, without reserving anything on disk).
+    #[serde(default)]
+    pub destination: String,
 }
 
 /// A file moved by a resolve / bulk action (for display and responses).
@@ -65,6 +71,9 @@ pub struct ReviewGroup {
     pub moved: Vec<MovedInfo>,
     #[serde(default)]
     pub reclaimable: u64,
+    /// Resolved dedupe root for this group's moves.
+    #[serde(default)]
+    pub dedupe_root: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -272,6 +281,7 @@ fn review_record(
         },
         badges: companion_badges(&rec.path, dir_cache),
         sha256: rec.sha256.clone(),
+        destination: String::new(),
     }
 }
 
@@ -301,6 +311,7 @@ fn flow_a_groups(records: &[ImageRecord]) -> Vec<ReviewGroup> {
             resolved_keep: Vec::new(),
             moved: Vec::new(),
             reclaimable: g.reclaimable,
+            dedupe_root: String::new(),
         });
     }
 
@@ -327,6 +338,7 @@ fn flow_a_groups(records: &[ImageRecord]) -> Vec<ReviewGroup> {
             resolved_keep: Vec::new(),
             moved: Vec::new(),
             reclaimable: g.reclaimable,
+            dedupe_root: String::new(),
         });
     }
 
@@ -438,7 +450,7 @@ pub fn prepare_flow_a(
         dedupe_root: Some(dedupe_root.clone()),
         warn_dedupe_dev: true,
     })?;
-    let preflight = format_scan_summary(&outcome.summary);
+    let mut preflight = format_scan_summary(&outcome.summary);
 
     let root_strings: Vec<String> = roots.iter().map(|r| util::path_to_string(r)).collect();
     let dedupe_str = util::path_to_string(&dedupe_root);
@@ -449,9 +461,11 @@ pub fn prepare_flow_a(
     let session_id = session_id_for(&id_parts);
     let session_path = session_file_path(cache_dir, &session_id);
 
-    if let Some(saved) = load_session(&session_path)
+    if let Some(mut saved) = load_session(&session_path)
         && saved.flow == "review"
     {
+        populate_destinations(&mut saved);
+        preflight.push_str(&format_dedupe_preflight(&saved));
         return Ok(PreparedSession {
             session: saved,
             session_path,
@@ -473,7 +487,9 @@ pub fn prepare_flow_a(
         groups,
         actions: Vec::new(),
     };
+    populate_destinations(&mut session);
     recompute_summary(&mut session);
+    preflight.push_str(&format_dedupe_preflight(&session));
     save_session(&session, &session_path)?;
     Ok(PreparedSession {
         session,
@@ -516,9 +532,11 @@ pub fn prepare_flow_b(
     ]);
     let session_path = session_file_path(cache_dir, &session_id);
 
-    if let Some(saved) = load_session(&session_path)
+    if let Some(mut saved) = load_session(&session_path)
         && saved.flow == "match"
     {
+        populate_destinations(&mut saved);
+        preflight.push_str(&format_dedupe_preflight(&saved));
         return Ok(PreparedSession {
             session: saved,
             session_path,
@@ -562,6 +580,7 @@ pub fn prepare_flow_b(
             resolved_keep: Vec::new(),
             moved: Vec::new(),
             reclaimable,
+            dedupe_root: String::new(),
         });
     }
 
@@ -583,7 +602,9 @@ pub fn prepare_flow_b(
         groups,
         actions: Vec::new(),
     };
+    populate_destinations(&mut session);
     recompute_summary(&mut session);
+    preflight.push_str(&format_dedupe_preflight(&session));
     save_session(&session, &session_path)?;
     Ok(PreparedSession {
         session,
@@ -644,6 +665,83 @@ pub fn dedupe_dest(session: &ReviewSession, record_path: &Path) -> Result<PathBu
             record_path.display()
         )
     }
+}
+
+/// Fill each record's dry-run `destination` (absolute path if not kept) and each group's
+/// resolved `dedupe_root`. Existing destinations are left alone so resumed sessions keep the
+/// values recorded before files moved; records already moved get their actual `dst`.
+pub fn populate_destinations(session: &mut ReviewSession) {
+    let dedupe_root = session.dedupe_root.clone();
+    let mut bases: Vec<Vec<Option<PathBuf>>> = Vec::with_capacity(session.groups.len());
+    for g in &session.groups {
+        let mut row = Vec::with_capacity(g.records.len());
+        for rec in &g.records {
+            let path = PathBuf::from(&rec.path);
+            row.push(dedupe_dest(session, &path).ok());
+        }
+        bases.push(row);
+    }
+    let mut claimed: HashMap<PathBuf, HashSet<String>> = HashMap::new();
+    for (gi, group) in session.groups.iter_mut().enumerate() {
+        group.dedupe_root = dedupe_root.clone();
+        let moved: Vec<(String, String)> = group
+            .moved
+            .iter()
+            .map(|m| (m.src.clone(), m.dst.clone()))
+            .collect();
+        for (ri, rec) in group.records.iter_mut().enumerate() {
+            if rec.destination.is_empty()
+                && let Some((_, dst)) = moved.iter().find(|(src, _)| *src == rec.path)
+            {
+                rec.destination = dst.clone();
+                continue;
+            }
+            if !rec.destination.is_empty() {
+                continue;
+            }
+            let Some(base) = bases[gi][ri].as_ref() else {
+                continue;
+            };
+            let dst = if rec.keep_suggested {
+                dry_run_preview_destination(base, &mut claimed)
+            } else {
+                dry_run_destination(base, &mut claimed)
+            };
+            rec.destination = match dst {
+                Ok(p) => util::path_to_string(&p),
+                Err(_) => util::path_to_string(base),
+            };
+        }
+    }
+}
+
+/// Preflight lines showing where files will go: the dedupe root and one example destination.
+pub fn format_dedupe_preflight(session: &ReviewSession) -> String {
+    let mut out = format!("Dedupe root: {}\n", session.dedupe_root);
+    let mut example = None;
+    for g in &session.groups {
+        if let Some(r) = g
+            .records
+            .iter()
+            .find(|r| !r.keep_suggested && !r.destination.is_empty())
+        {
+            example = Some(r.destination.clone());
+            break;
+        }
+    }
+    if example.is_none() {
+        for g in &session.groups {
+            if let Some(r) = g.records.iter().find(|r| !r.destination.is_empty()) {
+                example = Some(r.destination.clone());
+                break;
+            }
+        }
+    }
+    match example {
+        Some(d) => out.push_str(&format!("Example destination: {d}\n")),
+        None => out.push_str("Example destination: (no duplicate groups; nothing would move)\n"),
+    }
+    out
 }
 
 pub fn find_record(session: &ReviewSession, id: &str) -> Option<ReviewRecord> {
@@ -819,6 +917,9 @@ pub fn resolve_group(
     recompute_summary(session);
 
     let updated = session.groups[idx].clone();
+    let undo_command = manifest_path
+        .as_ref()
+        .map(|m| format!("photodedupe undo {m}"));
     Ok(json!({
         "group": updated,
         "groups": [updated],
@@ -826,6 +927,7 @@ pub fn resolve_group(
         "moved_files": moved_infos.len(),
         "bytes_moved": moved_infos.iter().map(|m| m.size).sum::<u64>(),
         "manifest": manifest_path,
+        "undo_command": undo_command,
         "summary": session.summary,
     }))
 }
@@ -868,6 +970,7 @@ pub fn bulk_exact(session: &mut ReviewSession, cache_dir: &Path) -> Result<Value
             "groups_resolved": [],
             "groups": [],
             "manifest": null,
+            "undo_command": null,
             "summary": session.summary,
             "counts": {"moved_files": 0, "groups": 0, "bytes": 0},
         }));
@@ -912,6 +1015,7 @@ pub fn bulk_exact(session: &mut ReviewSession, cache_dir: &Path) -> Result<Value
     write_run_summary(&manifest, session, "bulk_exact", &detail, &all_infos)
         .map_err(ActionError::Internal)?;
     let manifest_path = util::path_to_string(&manifest.moves_path);
+    let undo_command = format!("photodedupe undo {manifest_path}");
     session.actions.push(ActionEntry {
         manifest: manifest_path.clone(),
         kind: "bulk".to_string(),
@@ -938,6 +1042,7 @@ pub fn bulk_exact(session: &mut ReviewSession, cache_dir: &Path) -> Result<Value
         "groups_resolved": group_ids,
         "groups": updated_groups,
         "manifest": manifest_path,
+        "undo_command": undo_command,
         "summary": session.summary,
         "counts": {"moved_files": moved_count, "groups": groups_count, "bytes": bytes},
     }))

@@ -68,7 +68,13 @@ Cache hit: same path, same size, |mtime_sec difference| <= 2. No inode in the ke
    else file mtime.
 3. Larger pixel count (images within ~5% of the max are treated as equal on this key).
 4. Larger file size (less recompression).
-5. Cleaner path (penalise `WhatsApp`, `Copy of`, `(1)`, deep dump paths).
+5. Cleaner path first, then **more specific path**: junk markers outrank depth, so a path with
+   junk loses even if deeper; at equal junk, the path with **more components** wins
+   (`holidays/2015/nz` beats `holidays/2015` beats `holidays`).
+   Junk markers: directory/file segments `whatsapp`, `telegram`, `messenger`, `signal`, `dcim`,
+   `dump`, `backup`, `temp`, `tmp`, `.trash`, `download`, `downloads`, plus `copy of` and
+   `(1)`-style copy suffixes. Reasons name the cause, e.g.
+   `more specific path (5 vs 4 levels)` or `cleaner path (junk dir 'whatsapp')`.
 
 Never auto-applied for perceptual/near groups. Show the winning reason.
 

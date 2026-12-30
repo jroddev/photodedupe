@@ -103,6 +103,11 @@ fn cli_scan_match_apply_undo_smoke() {
     assert!(out.contains("[exact]"), "{out}");
     assert!(out.contains("[near]"), "{out}");
     assert!(out.contains("Dry run"), "{out}");
+    assert!(out.contains("destination:"), "{out}");
+    assert!(
+        out.contains("_photodedupe/dedupe/exact_copy.jpg"),
+        "dry-run should show where the exact copy would move: {out}"
+    );
     assert!(backlog.join("exact_copy.jpg").exists(), "dry-run must not move");
     assert!(backlog.join("near_copy.jpg").exists());
 

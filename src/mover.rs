@@ -5,7 +5,7 @@ use crate::util;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -36,22 +36,23 @@ impl MoveRecord {
     }
 }
 
-/// Resolve a destination collision by inserting `__dupN` before the extension, checking
-/// existing directory entries case-insensitively.
-pub fn resolve_collision(dst: &Path) -> Result<PathBuf> {
+fn dir_entry_names(parent: &Path) -> Result<HashSet<String>> {
+    match fs::read_dir(parent) {
+        Ok(rd) => Ok(rd
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().to_lowercase())
+            .collect()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(HashSet::new()),
+        Err(e) => {
+            Err(e).with_context(|| format!("cannot read destination dir {}", parent.display()))
+        }
+    }
+}
+
+fn pick_collision_free(dst: &Path, existing: &HashSet<String>) -> Result<PathBuf> {
     let parent = dst
         .parent()
         .ok_or_else(|| anyhow!("destination has no parent directory: {}", dst.display()))?;
-    let existing: HashSet<String> = match fs::read_dir(parent) {
-        Ok(rd) => rd
-            .filter_map(|e| e.ok())
-            .map(|e| e.file_name().to_string_lossy().to_lowercase())
-            .collect(),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => HashSet::new(),
-        Err(e) => {
-            return Err(e).with_context(|| format!("cannot read destination dir {}", parent.display()));
-        }
-    };
     let file_name = dst
         .file_name()
         .ok_or_else(|| anyhow!("invalid destination path: {}", dst.display()))?
@@ -75,6 +76,55 @@ pub fn resolve_collision(dst: &Path) -> Result<PathBuf> {
         }
     }
     unreachable!("integer suffix space exhausted")
+}
+
+/// Resolve a destination collision by inserting `__dupN` before the extension, checking
+/// existing directory entries case-insensitively.
+pub fn resolve_collision(dst: &Path) -> Result<PathBuf> {
+    let parent = dst
+        .parent()
+        .ok_or_else(|| anyhow!("destination has no parent directory: {}", dst.display()))?;
+    let existing = dir_entry_names(parent)?;
+    pick_collision_free(dst, &existing)
+}
+
+fn dry_run_pick(
+    dst_base: &Path,
+    claimed: &mut HashMap<PathBuf, HashSet<String>>,
+    claim: bool,
+) -> Result<PathBuf> {
+    let parent = dst_base
+        .parent()
+        .ok_or_else(|| anyhow!("destination has no parent directory: {}", dst_base.display()))?;
+    if !claimed.contains_key(parent) {
+        let names = dir_entry_names(parent)?;
+        claimed.insert(parent.to_path_buf(), names);
+    }
+    let existing = claimed.get_mut(parent).expect("inserted above");
+    let chosen = pick_collision_free(dst_base, existing)?;
+    if claim && let Some(name) = chosen.file_name() {
+        existing.insert(name.to_string_lossy().to_lowercase());
+    }
+    Ok(chosen)
+}
+
+/// Dry-run destination: apply the same collision policy as [`resolve_collision`] without
+/// touching the filesystem. `claimed` records names already chosen by earlier would-be moves
+/// so consecutive hypothetical moves do not land on the same name.
+pub fn dry_run_destination(
+    dst_base: &Path,
+    claimed: &mut HashMap<PathBuf, HashSet<String>>,
+) -> Result<PathBuf> {
+    dry_run_pick(dst_base, claimed, true)
+}
+
+/// Like [`dry_run_destination`] but does not reserve the chosen name (for records that are
+/// not expected to move, such as the suggested keep).
+pub fn dry_run_preview_destination(
+    dst_base: &Path,
+    claimed: &mut HashMap<PathBuf, HashSet<String>>,
+) -> Result<PathBuf> {
+    dry_run_pick(dst_base, claimed, false)
 }
 
 /// Check a source file matches expected sha256/size, then move it to `dst` exactly (no collision
@@ -459,6 +509,28 @@ mod tests {
         write(&ds, b"y");
         let got = safe_move(&ds, &ds, &util::sha256_hex(b"y"), 1).unwrap();
         assert_eq!(got, d.join("DSC_0001__dup2.jpg"));
+    }
+
+    #[test]
+    fn dry_run_destination_matches_collision_policy_without_creating_files() {
+        let dir = tempdir().unwrap();
+        let d = dir.path().join("out");
+        fs::create_dir_all(&d).unwrap();
+        write(&d.join("IMG_001.jpg"), b"pre-existing");
+        let base = d.join("IMG_001.jpg");
+        let mut claimed = HashMap::new();
+        let first = dry_run_destination(&base, &mut claimed).unwrap();
+        assert_eq!(first, d.join("IMG_001__dup1.jpg"));
+        let second = dry_run_destination(&base, &mut claimed).unwrap();
+        assert_eq!(second, d.join("IMG_001__dup2.jpg"));
+        // Dry run must not touch the filesystem.
+        assert!(!first.exists());
+        assert!(!second.exists());
+        // A preview does not reserve the name.
+        let preview = dry_run_preview_destination(&base, &mut claimed).unwrap();
+        assert_eq!(preview, d.join("IMG_001__dup3.jpg"));
+        let next = dry_run_destination(&base, &mut claimed).unwrap();
+        assert_eq!(next, d.join("IMG_001__dup3.jpg"));
     }
 
     #[test]

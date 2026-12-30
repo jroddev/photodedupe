@@ -188,6 +188,15 @@ fn review_server_auth_session_thumbs_and_range() {
     }
     assert_eq!(a_rec["keep_suggested"], true);
     assert!(a_rec["keep_reason"].as_str().unwrap().contains("tie-break") || !a_rec["keep_reason"].as_str().unwrap().is_empty());
+    assert!(a_rec["destination"].as_str().is_some_and(|d| Path::new(d).is_absolute()));
+    let expected_dedupe_root = root.join("_photodedupe").join("dedupe");
+    assert_eq!(
+        exact["dedupe_root"].as_str().unwrap(),
+        expected_dedupe_root.to_string_lossy().as_ref()
+    );
+    assert!(html.contains("Shift-click to keep more than one"));
+    assert!(html.contains("Keep more than one"));
+    assert!(html.contains("→ "));
     assert_eq!(a_rec["width"], 160);
     assert_eq!(a_rec["height"], 120);
     assert_eq!(a_rec["size"], base.len() as u64);
@@ -337,6 +346,10 @@ fn review_resolve_undo_round_trip_and_auth() {
     let manifest = resolved["manifest"].as_str().unwrap().to_string();
     assert!(Path::new(&manifest).exists(), "run manifest written");
     assert!(manifest.contains("_photodedupe/runs/"));
+    assert_eq!(
+        resolved["undo_command"].as_str().unwrap(),
+        format!("photodedupe undo {manifest}")
+    );
     let manifest_text = fs::read_to_string(&manifest).unwrap();
     assert!(manifest_text.lines().any(|l| l.contains("copy.jpg")));
 
@@ -571,6 +584,10 @@ fn review_bulk_exact_moves_several_groups_and_undoes() {
     assert_eq!(fs::read(dedupe.join("a2.jpg")).unwrap(), a);
     assert_eq!(fs::read(dedupe.join("b2.jpg")).unwrap(), b);
     let manifest = out["manifest"].as_str().unwrap().to_string();
+    assert_eq!(
+        out["undo_command"].as_str().unwrap(),
+        format!("photodedupe undo {manifest}")
+    );
     let lines: Vec<String> = fs::read_to_string(&manifest)
         .unwrap()
         .lines()
@@ -634,6 +651,12 @@ fn flow_b_ui_lists_near_matches_and_resolves_backlog_copy() {
     assert!(recs[1]["path"].as_str().unwrap().ends_with("backlog/near.jpg"));
     assert_eq!(recs[0]["keep_suggested"], true);
     assert_eq!(recs[1]["keep_suggested"], false);
+    let dedupe_root = backlog.join("_photodedupe/dedupe");
+    assert_eq!(
+        recs[1]["destination"].as_str().unwrap(),
+        dedupe_root.join("near.jpg").to_string_lossy().as_ref()
+    );
+    assert_eq!(g["dedupe_root"].as_str().unwrap(), dedupe_root.to_string_lossy().as_ref());
 
     let group_id = g["id"].as_str().unwrap().to_string();
     let keep_id = recs[0]["id"].as_str().unwrap().to_string();
@@ -662,6 +685,96 @@ fn flow_b_ui_lists_near_matches_and_resolves_backlog_copy() {
     assert_eq!(r.status, 200);
     assert!(backlog.join("near.jpg").exists());
     assert_eq!(fs::read(backlog.join("near.jpg")).unwrap(), near_bytes);
+    server.shutdown();
+}
+
+#[test]
+fn review_destinations_collision_suffix_single_keep_and_preflight() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().join("photos");
+    let cache_dir = tmp.path().join("cache");
+    let base = encode_jpeg(&scene_a(150, 110), 90);
+    write_file(&root.join("sub/a.jpg"), &base);
+    write_file(&root.join("sub/copy.jpg"), &base);
+    let dedupe_root = root.join("_photodedupe/dedupe");
+    // A pre-existing destination forces a __dup1 suffix, exactly as the mover will choose.
+    write_file(&dedupe_root.join("sub/copy.jpg"), b"existing");
+    let dedupe_s = dedupe_root.to_string_lossy().to_string();
+
+    let prepared =
+        session::prepare_flow_a(std::slice::from_ref(&root), None, 1, &cache_dir).unwrap();
+    assert!(
+        prepared.preflight.contains(&dedupe_s),
+        "preflight must show the dedupe root in use: {}",
+        prepared.preflight
+    );
+    assert!(
+        prepared.preflight.contains("Example destination"),
+        "preflight must show an example destination: {}",
+        prepared.preflight
+    );
+    let (server, token) = start(prepared, &cache_dir);
+    let port = server.port;
+    let sess = http(
+        port,
+        "GET",
+        "/api/session",
+        &[("X-PD-Token", token.as_str())],
+        b"",
+    )
+    .json();
+    let exact = find_group(&sess, "exact");
+    assert_eq!(exact["dedupe_root"].as_str().unwrap(), dedupe_s);
+    let copy_rec = record_by_path(exact, "copy.jpg");
+    let a_rec = record_by_path(exact, "a.jpg");
+    let copy_dest = PathBuf::from(copy_rec["destination"].as_str().unwrap());
+    assert_eq!(copy_dest, dedupe_root.join("sub/copy__dup1.jpg"));
+    let a_dest = PathBuf::from(a_rec["destination"].as_str().unwrap());
+    assert_eq!(a_dest, dedupe_root.join("sub/a.jpg"));
+
+    // Single-select: choose copy.jpg as the sole keep (not the suggested a.jpg).
+    let group_id = exact["id"].as_str().unwrap().to_string();
+    let keep_id = copy_rec["id"].as_str().unwrap().to_string();
+    let body = serde_json::json!({"keep": [keep_id]}).to_string();
+    let r = http(
+        port,
+        "POST",
+        &format!("/api/group/{group_id}/resolve"),
+        &[("X-PD-Token", token.as_str())],
+        body.as_bytes(),
+    );
+    assert_eq!(r.status, 200, "{}", String::from_utf8_lossy(&r.body));
+    let resolved = r.json();
+    let manifest = resolved["manifest"].as_str().unwrap().to_string();
+    assert_eq!(
+        resolved["undo_command"].as_str().unwrap(),
+        format!("photodedupe undo {manifest}")
+    );
+    assert_eq!(resolved["moved_files"], 1);
+    // a.jpg moved to the destination the session advertised.
+    assert!(a_dest.exists(), "a.jpg should land at {}", a_dest.display());
+    assert!(!root.join("sub/a.jpg").exists());
+    assert!(root.join("sub/copy.jpg").exists(), "newly selected keep stays");
+    assert_eq!(resolved["moved"][0]["dst"], a_dest.to_string_lossy().as_ref());
+    assert_eq!(fs::read(&a_dest).unwrap(), base);
+    // The pre-existing collision file is untouched; the copy keep was not moved.
+    assert_eq!(
+        fs::read(dedupe_root.join("sub/copy.jpg")).unwrap(),
+        b"existing"
+    );
+    assert!(!copy_dest.exists());
+
+    // Undo by the exact command's manifest restores a.jpg.
+    let r = http(
+        port,
+        "POST",
+        "/api/undo",
+        &[("X-PD-Token", token.as_str())],
+        b"",
+    );
+    assert_eq!(r.status, 200);
+    assert_eq!(r.json()["restored_count"], 1);
+    assert!(root.join("sub/a.jpg").exists());
     server.shutdown();
 }
 

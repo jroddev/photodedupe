@@ -228,6 +228,11 @@ fn flow_b_dry_run_apply_and_undo_round_trip() {
     assert!(text.contains("kind") || text.contains("[exact]"));
     assert!(text.contains("[near]"));
     assert!(text.contains("Dry run"));
+    // Dry run prints the per-file destination for each would-be exact move, including the
+    // collision suffix forced by the pre-existing file at the dedupe destination.
+    assert!(text.contains("destination:"), "{text}");
+    assert!(text.contains("exact__dup1.jpg"), "{text}");
+    assert!(text.contains("nested/exact2.jpg"), "{text}");
 
     // ---- apply ----
     let opts = MatchOptions {

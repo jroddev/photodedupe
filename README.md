@@ -73,23 +73,29 @@ photodedupe review ~/Pictures --workers 2
 ```
 
 - Scans incrementally (reusing the cache), groups exact + near duplicates, prints the P0
-  pre-flight summary, then serves a single-page review UI on `127.0.0.1:<port>` (default port 0
-  = ephemeral; the actual port is printed).
+  pre-flight summary (including the dedupe root in use and an example destination), then serves
+  a single-page review UI on `127.0.0.1:<port>` (default port 0 = ephemeral; the actual port is
+  printed).
 - Prints `http://127.0.0.1:<port>/?token=<token>` and opens it with `xdg-open` unless
   `--no-open` (an `xdg-open` failure is ignored; the URL is still printed).
 - Per-run random 32-hex token: required as `?token=` on the page, and as `X-PD-Token` header
   (or JSON `token` field / query param) on API calls. Missing/wrong token → 403.
-- Exact tab: cards with multi-keep checkboxes and a confirmed **Bulk apply exact suggestions**
-  button. Near tab: same cards plus suggested-keep badge/reason and `.MOV`/`.AAE` companion
-  warnings. Click a thumbnail for the lightbox (full-res image or `<video>` for video mime
-  types; `/file/<id>` supports HTTP Range).
-- Keyboard: `1`–`9` toggle keep for record n, `Enter` confirm group, `s` skip, `z` undo,
-  `j`/`k` or `↓`/`↑` next/prev group, `?` shortcuts; in the lightbox `←`/`→` step records,
-  wheel/click zooms, `Esc` closes.
+- Exact tab: cards whose keep control is single-select (clicking a photo's keep control makes
+  it the only keep; Shift-click or the per-group **Keep more than one** toggle switches that
+  group to multi-keep), plus a confirmed **Bulk apply exact suggestions** button. Near tab:
+  same cards plus suggested-keep badge/reason and `.MOV`/`.AAE` companion warnings. Each
+  non-kept record shows `→ <destination>`, and the Confirm button shows how many files will
+  move and to which dedupe root. Click a thumbnail for the lightbox (full-res image or
+  `<video>` for video mime types; `/file/<id>` supports HTTP Range).
+- Keyboard: `1`–`9` make record n the only keep, Shift+`1`–`9` add/remove a keep without
+  clearing others, `Enter` confirm group, `s` skip, `z` undo, `j`/`k` or `↓`/`↑` next/prev
+  group, `?` shortcuts; in the lightbox `←`/`→` step records, wheel/click zooms, `Esc` closes.
 - Dedupe destination: `--out` if given, else `<first root>/_photodedupe/dedupe`. Single root:
   `<dedupe-root>/<relative path>`. Multiple roots: `<dedupe-root>/<root-basename>/<relative path>`.
 - Moves go through the shared safe mover (collision suffix, fsync manifest + summary, cross-FS
-  copy) and can be undone live from the UI or later with `photodedupe undo <manifest>`.
+  copy) and can be undone live from the UI or later with `photodedupe undo <manifest>`. After a
+  confirm or bulk apply the UI lists the exact moves performed and the exact `photodedupe undo
+  <manifest>` command with a copy button.
 - The UI is one embedded HTML page (`assets/review.html`, `include_str!`), vanilla JS, no CDN
   or external assets; the server is a small std `TcpListener` implementation on `127.0.0.1`
   only, threaded per connection.
@@ -115,7 +121,8 @@ photodedupe match --organized A --backlog B --ui [--port N] [--no-open] [--out D
   exact matches stay CLI-only (`--apply`).
 - Report shows, per match: organised file, backlog file(s), kind (`exact`/`near`), confidence
   (hamming + MAD), keep suggestion with a lexicographic reason (organised tree → earliest
-  date → larger pixel count → larger size → cleaner path) and reclaimable bytes.
+  date → larger pixel count → larger size → cleaner path/more specific path) and reclaimable
+  bytes. The dry run also prints the destination each would-be exact move would land at.
 - Dedupe root default: `<backlog>/_photodedupe/dedupe` (or `--out`).
 - `--apply` moves exact matches to `<dedupe-root>/<backlog-relative-path>` and writes
   `<dedupe-root>/_photodedupe/runs/<run-id>/moves.jsonl` (fsynced per line) plus
@@ -129,10 +136,10 @@ photodedupe match --organized A --backlog B --ui [--port N] [--no-open] [--out D
 | Method & path | Purpose |
 | --- | --- |
 | `GET /?token=…` | Embedded single-page UI |
-| `GET /api/session` | Session JSON: groups (kind `exact`/`near`/`flowb_near`, state `open`/`resolved`/`skipped`), records (`id`, `path`, `size`, `width`, `height`, `keep_suggested`, `keep_reason`, `badges`, `thumb_url`, `full_url`), summary |
+| `GET /api/session` | Session JSON: groups (kind `exact`/`near`/`flowb_near`, state `open`/`resolved`/`skipped`, `dedupe_root`), records (`id`, `path`, `size`, `width`, `height`, `keep_suggested`, `keep_reason`, `badges`, `thumb_url`, `full_url`, `destination`), summary |
 | `GET /thumb/<record-id>` | Cached 512px JPEG thumbnail (`<cache-dir>/thumbs/`) |
 | `GET /file/<record-id>` | Original bytes; `Accept-Ranges: bytes`, 206 + `Content-Range` on `Range`, 200 otherwise; correct image/video `Content-Type` |
-| `POST /api/group/<group-id>/resolve` | Body `{"keep": [record-id, …]}`; keeps exactly those, moves the rest via the shared mover, returns moved files + updated group/summary |
+| `POST /api/group/<group-id>/resolve` | Body `{"keep": [record-id, …]}`; keeps exactly those, moves the rest via the shared mover, returns moved files, manifest path, `undo_command` + updated group/summary |
 | `POST /api/group/<group-id>/skip` | Mark skipped (no moves) |
 | `POST /api/exact/bulk` | Apply suggested keep to every open exact group in one manifest; returns counts + updated groups |
 | `POST /api/undo` | Undo the last action (group or bulk); repeat to walk back; no-op when nothing is left |
@@ -141,6 +148,30 @@ Session state persists to `<cache-dir>/reviews/<session-id>.json` after every ac
 restarting the same review resumes with resolved/skipped groups intact. Each mutating action
 writes a normal run manifest under `<dedupe-root>/_photodedupe/runs/<run-id>/` that `undo` can
 also replay later from the CLI.
+
+#### Where moved files go
+
+`--out` sets the dedupe root (default `<first root>/_photodedupe/dedupe` for `review`,
+`<backlog>/_photodedupe/dedupe` for `match`). Moved files keep their source tree:
+
+- Flow A, single root: `<dedupe-root>/<relative path from the root>`
+- Flow A, multiple roots: `<dedupe-root>/<root-basename>/<relative path from the root>`
+- Flow B (`match`): `<dedupe-root>/<relative path from backlog>`; if a near review keeps the
+  backlog copy instead, the organised file lands at
+  `<dedupe-root>/<organized-basename>/<relative path from organized>`
+
+Collisions get a numeric suffix before the extension (`IMG_001__dup1.jpg`, checked
+case-insensitively). Every action writes a run manifest:
+
+```sh
+<dedupe-root>/_photodedupe/runs/<run-id>/moves.jsonl
+```
+
+and the same moves can be restored later with the exact undo command shown in the UI:
+
+```sh
+photodedupe undo <dedupe-root>/_photodedupe/runs/<run-id>/moves.jsonl
+```
 
 #### `undo` — restore moves from a manifest
 

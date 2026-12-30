@@ -125,16 +125,57 @@ pub fn date_info(rec: &ImageRecord) -> DateInfo {
     }
 }
 
-/// Cleaner-path penalty: deeper paths and messy names (`WhatsApp`, `Copy of`, `(1)`, ...) score
-/// higher (worse). Lower is cleaner.
-pub fn path_penalty(path: &Path) -> u32 {
+/// Path components that mark a "junk dump" location (messaging exports, camera dumps, backups,
+/// temp/download folders). A junk marker must outrank the more-specific-path preference.
+pub const JUNK_SEGMENTS: &[&str] = &[
+    "whatsapp",
+    "telegram",
+    "messenger",
+    "signal",
+    "dcim",
+    "dump",
+    "backup",
+    "temp",
+    "tmp",
+    ".trash",
+    "download",
+    "downloads",
+];
+
+/// Path quality for the keep recommendation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathQuality {
+    /// Junk penalty (lower is cleaner). Junk always outranks depth.
+    pub junk: u32,
+    /// Human-readable cause of the junk score (first marker found), for the reason string.
+    pub junk_cause: Option<String>,
+    /// Number of name components (higher = more specific path).
+    pub depth: usize,
+}
+
+/// Score a path for "cleanliness" (junk markers) and specificity (depth). Deeper paths are
+/// preferred (more specific), but not when they contain junk markers.
+pub fn path_quality(path: &Path) -> PathQuality {
     let s = path.to_string_lossy().to_lowercase();
-    let mut score = path.components().count() as u32;
-    if s.contains("whatsapp") {
-        score += 50;
+    let mut junk = 0u32;
+    let mut junk_cause: Option<String> = None;
+    for comp in path.components() {
+        let std::path::Component::Normal(part) = comp else {
+            continue;
+        };
+        let seg = part.to_string_lossy().to_lowercase();
+        if JUNK_SEGMENTS.contains(&seg.as_str()) || seg.contains("whatsapp") {
+            junk += 50;
+            if junk_cause.is_none() {
+                junk_cause = Some(format!("junk dir '{seg}'"));
+            }
+        }
     }
     if s.contains("copy of") {
-        score += 50;
+        junk += 50;
+        if junk_cause.is_none() {
+            junk_cause = Some("copy marker 'copy of'".to_string());
+        }
     }
     let bytes = s.as_bytes();
     let mut i = 0;
@@ -145,13 +186,31 @@ pub fn path_penalty(path: &Path) -> u32 {
                 j += 1;
             }
             if j < bytes.len() && bytes[j] == b')' {
-                score += 20;
+                junk += 20;
+                if junk_cause.is_none() {
+                    junk_cause = Some(format!("copy suffix '{}'", &s[i..=j]));
+                }
                 i = j;
             }
         }
         i += 1;
     }
-    score
+    let depth = path
+        .components()
+        .filter(|c| matches!(c, std::path::Component::Normal(_)))
+        .count();
+    PathQuality {
+        junk,
+        junk_cause,
+        depth,
+    }
+}
+
+/// Lower junk wins; at equal junk, the more specific (deeper) path wins.
+fn path_rank_cmp(a: &Path, b: &Path) -> Ordering {
+    let qa = path_quality(a);
+    let qb = path_quality(b);
+    qa.junk.cmp(&qb.junk).then_with(|| qb.depth.cmp(&qa.depth))
 }
 
 fn pixel_tier(rec: &ImageRecord, max_pixels: u64) -> u8 {
@@ -170,7 +229,7 @@ fn rank_cmp(a: &ImageRecord, b: &ImageRecord, max_pixels: u64, org: Option<&Path
         .then_with(|| date_info(a).ts.cmp(&date_info(b).ts))
         .then_with(|| pixel_tier(a, max_pixels).cmp(&pixel_tier(b, max_pixels)))
         .then_with(|| b.size.cmp(&a.size))
-        .then_with(|| path_penalty(&a.path).cmp(&path_penalty(&b.path)))
+        .then_with(|| path_rank_cmp(&a.path, &b.path))
         .then_with(|| a.path.cmp(&b.path))
 }
 
@@ -210,10 +269,24 @@ pub fn keep_reason(
     if winner.size != other.size {
         return format!("larger file size ({} bytes)", winner.size);
     }
-    let wp = path_penalty(&winner.path);
-    let op = path_penalty(&other.path);
-    if wp != op {
-        return format!("cleaner path (penalty {wp} vs {op})");
+    let wq = path_quality(&winner.path);
+    let oq = path_quality(&other.path);
+    if wq.junk != oq.junk {
+        let cause = if wq.junk < oq.junk {
+            oq.junk_cause
+        } else {
+            wq.junk_cause
+        };
+        return match cause {
+            Some(c) => format!("cleaner path ({c})"),
+            None => "cleaner path (fewer junk markers)".to_string(),
+        };
+    }
+    if wq.depth != oq.depth {
+        return format!(
+            "more specific path ({} vs {} levels)",
+            wq.depth, oq.depth
+        );
     }
     "tie-break: lexicographic path".to_string()
 }
@@ -389,10 +462,105 @@ mod tests {
             year_in_path(Path::new("/photos/IMG_20190507.jpg")),
             None
         );
+        let junk = path_quality(Path::new("/a/b/WhatsApp/Copy of x (1).jpg"));
+        let clean = path_quality(Path::new("/a/b/x.jpg"));
+        assert!(junk.junk > clean.junk);
         assert!(
-            path_penalty(Path::new("/a/b/WhatsApp/Copy of x (1).jpg"))
-                > path_penalty(Path::new("/a/b/x.jpg"))
+            junk.junk_cause
+                .as_deref()
+                .unwrap_or("")
+                .to_lowercase()
+                .contains("whatsapp")
         );
+        for segment in [
+            "telegram",
+            "messenger",
+            "signal",
+            "dcim",
+            "dump",
+            "backup",
+            "temp",
+            "tmp",
+            ".trash",
+            "download",
+            "downloads",
+        ] {
+            let q = path_quality(&PathBuf::from(format!("/photos/2020/{segment}/x.jpg")));
+            assert!(q.junk > 0, "expected junk penalty for {segment}");
+        }
+    }
+
+    #[test]
+    fn more_specific_path_wins_and_junk_loses() {
+        // Same date/pixels/size: deeper (more specific) path wins.
+        let ts = util::days_from_civil(2015, 1, 1) * 86400;
+        let shallow = ImageRecord {
+            mtime_sec: ts,
+            ..rec("/photos/holidays/photo.jpg", "shallow", 0, 100, 100, 100)
+        };
+        let year = ImageRecord {
+            mtime_sec: ts,
+            ..rec("/photos/holidays/2015/photo.jpg", "year", 0, 100, 100, 100)
+        };
+        let deeper = ImageRecord {
+            mtime_sec: ts,
+            ..rec(
+                "/photos/holidays/2015/nz/photo.jpg",
+                "deeper",
+                0,
+                100,
+                100,
+                100,
+            )
+        };
+        let (win, reason) = recommend_keep(&[shallow.clone(), year.clone()], None);
+        assert_eq!(win.path, year.path);
+        assert!(reason.contains("more specific path"), "{reason}");
+        let (win, reason) = recommend_keep(&[year.clone(), deeper.clone()], None);
+        assert_eq!(win.path, deeper.path);
+        assert!(reason.contains("more specific path"), "{reason}");
+
+        // A junk dir outranks depth: deep WhatsApp path loses to shallower clean path.
+        let clean = ImageRecord {
+            exif_dt: Some("2014-01-01 00:00:00".into()),
+            ..rec("/photos/2014/photo.jpg", "clean", 0, 100, 100, 100)
+        };
+        let whatsapp = ImageRecord {
+            exif_dt: Some("2014-01-01 00:00:00".into()),
+            ..rec(
+                "/photos/2014/phone/WhatsApp/photo.jpg",
+                "junk-wa",
+                0,
+                100,
+                100,
+                100,
+            )
+        };
+        let (win, reason) = recommend_keep(&[whatsapp.clone(), clean.clone()], None);
+        assert_eq!(win.path, clean.path);
+        assert!(reason.contains("cleaner path"), "{reason}");
+        assert!(reason.to_lowercase().contains("whatsapp"), "{reason}");
+
+        // DCIM camera dump also loses to a shallower clean path.
+        let clean_dcim = ImageRecord {
+            exif_dt: Some("2014-01-01 00:00:00".into()),
+            ..rec("/photos/2014/IMG_1.jpg", "clean-dcim", 0, 100, 100, 100)
+        };
+        let dcim = ImageRecord {
+            exif_dt: Some("2014-01-01 00:00:00".into()),
+            ..rec(
+                "/photos/2014/phone/DCIM/IMG_1.jpg",
+                "junk-dcim",
+                0,
+                100,
+                100,
+                100,
+            )
+        };
+        let (win, reason) = recommend_keep(&[dcim, clean_dcim.clone()], None);
+        assert_eq!(win.path, clean_dcim.path);
+        assert!(reason.contains("cleaner path"), "{reason}");
+        assert!(reason.to_lowercase().contains("dcim"), "{reason}");
     }
 
     #[test]
