@@ -98,6 +98,11 @@ Never auto-applied for perceptual/near groups. Show the winning reason.
   `unlink` the source.
 - Dedupe root default: `<backlog-or-scan-root>/_photodedupe/dedupe` (or `--out`); warn loudly if
   its `st_dev` differs from the source's.
+- **Moved files keep their full source tree**: `<out>/<path relative to the root passed on the CLI>`.
+  So a file at `/dumps/2014/phone/DCIM/IMG_001.jpg` moved with `--backlog /dumps` lands at
+  `<out>/2014/phone/DCIM/IMG_001.jpg` — you can still see where it came from by browsing the dedupe
+  dir. With several roots (Flow A `review dir1 dir2`), add the root's basename:
+  `<out>/<root-basename>/<relative path>` so roots cannot collide. The manifest also records src/dst.
 - Collisions: insert suffix before the extension (`IMG_001__dup1.jpg`), check case-insensitively.
 - Manifest at `<dedupe-root>/_photodedupe/runs/<run-id>/moves.jsonl` (fsync per line) +
   `summary.txt`. Fields: `run_id`, `ts`, `src`, `dst`, `sha256`, `size`, `matched_against`, `reason`.
@@ -135,7 +140,14 @@ Acceptance:
 ### P2 — video + Live Photo polish
 - `.mp4 .mov .m4v .3gp .avi`: exact sha256 first; `ffprobe` duration buckets (+/-2% or +/-1s);
   3-5 interior keyframes via `ffmpeg` (skip first/last 5%) -> median frame pHash distance.
-- video thumbnail strip in UI; Live Photo paired move; EXIF date/camera in lightbox.
+- Video comparison in the browser UI (HTML5 `<video>` — no GUI library needed):
+  - poster frame + a few keyframe thumbs via `ffmpeg` for the grid;
+  - click to play/scrub in the lightbox: the server must serve files with HTTP Range support
+    (`Accept-Ranges`, 206) so video streams and seeks;
+  - codec caveat: browsers play H.264/AAC mp4; HEVC/odd codecs may not — fall back to a cached
+    480p H.264 proxy clip transcoded by `ffmpeg` (already installed);
+  - md5-of-video / size / duration shown next to the player.
+- Live Photo paired move; EXIF date/camera in lightbox.
 
 ## Non-goals
 
