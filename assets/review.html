@@ -19,6 +19,7 @@
     --warn: #d9a441;
     --warn-bg: #3d3220;
     --danger: #e06c75;
+    --danger-border: rgba(224, 108, 117, 0.55);
     --radius: 8px;
   }
   * { box-sizing: border-box; }
@@ -43,11 +44,17 @@
   button:disabled { opacity: 0.45; cursor: default; }
   button.primary { background: var(--accent-2); border-color: var(--accent-2); color: #fff; }
   button.primary:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); }
+  button:focus-visible, input:focus-visible, a:focus-visible, .thumb-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
 
-  #topbar {
+  #sticky-head {
     position: sticky;
     top: 0;
-    z-index: 10;
+    z-index: 20;
+  }
+  #topbar {
     display: flex;
     align-items: center;
     gap: 16px;
@@ -61,6 +68,13 @@
   .summary { color: var(--muted); display: flex; gap: 12px; flex-wrap: wrap; }
   .summary b { color: var(--text); font-weight: 600; }
   .top-actions { margin-left: auto; display: flex; gap: 8px; }
+  .dedupe-folder {
+    flex-basis: 100%;
+    color: var(--muted);
+    font-size: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    word-break: break-all;
+  }
 
   #tabs {
     display: flex;
@@ -69,14 +83,15 @@
     padding: 10px 18px;
     border-bottom: 1px solid var(--border);
     background: #181a1e;
-    position: sticky;
-    top: 53px;
-    z-index: 9;
+    flex-wrap: wrap;
   }
   .tab { border-radius: 999px; padding: 6px 14px; background: transparent; }
   .tab.active { background: var(--panel-2); border-color: var(--accent); color: #fff; }
   .tab .count { color: var(--muted); margin-left: 4px; }
-  #tab-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; color: var(--muted); }
+  #tab-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; color: var(--muted); flex-wrap: wrap; }
+  .filter-bar { display: inline-flex; border: 1px solid var(--border); border-radius: 999px; overflow: hidden; }
+  .filter-btn { border: 0; border-radius: 0; background: transparent; padding: 4px 10px; font-size: 12px; color: var(--muted); }
+  .filter-btn.active { background: var(--panel-2); color: #fff; }
 
   main#groups { padding: 16px 18px 60px; max-width: 1400px; margin: 0 auto; }
   .empty { color: var(--muted); padding: 28px; text-align: center; border: 1px dashed var(--border); border-radius: var(--radius); }
@@ -89,12 +104,10 @@
     padding: 12px;
   }
   .group-card.active { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(110,168,254,0.35); }
-  .group-card.state-resolved { opacity: 0.72; }
-  .group-card.state-skipped { opacity: 0.62; }
   .group-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
   .group-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .group-actions { margin-left: auto; display: flex; gap: 8px; }
-  .kind-badge, .state-badge, .badge {
+  .kind-badge, .state-badge, .badge, .group-counter {
     display: inline-block;
     border-radius: 999px;
     padding: 2px 9px;
@@ -102,12 +115,49 @@
     border: 1px solid var(--border);
     background: var(--panel-2);
   }
+  .group-counter { color: var(--muted); }
   .kind-exact { border-color: #4a6fa5; color: #b9d2ff; }
   .kind-near, .kind-flowb_near { border-color: #7a5aa5; color: #d9c4ff; }
   .state-open { color: var(--muted); }
-  .state-resolved { border-color: var(--good); color: #9be2bb; background: var(--good-bg); }
+  .state-resolved { border-color: var(--accent); color: #b9d2ff; background: rgba(110,168,254,0.10); }
   .state-skipped { border-color: var(--warn); color: #f0cf93; background: var(--warn-bg); }
   .reclaim { color: var(--muted); font-size: 12px; }
+  .keep-hint { color: var(--muted); font-size: 12px; }
+
+  .plan-strip {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: baseline;
+    margin: 0 0 10px;
+    padding: 7px 10px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    font-size: 12px;
+    word-break: break-all;
+  }
+  .plan-text { color: var(--text); }
+  .resolved-line {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin: 0 0 10px;
+    padding: 6px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--panel-2);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .resolved-line code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 11px;
+    color: #d5d8de;
+    word-break: break-all;
+  }
+  .resolved-line button { padding: 2px 8px; font-size: 11px; }
 
   .record-grid {
     display: grid;
@@ -124,42 +174,77 @@
     gap: 6px;
     min-width: 0;
   }
-  .record.suggested { border-color: var(--good); }
-  .record.kept { box-shadow: inset 0 0 0 1px rgba(47,143,91,0.55); }
-  .keep-toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; }
-  .keep-toggle input { accent-color: var(--accent-2); }
-  .keep-hint { color: var(--muted); font-size: 12px; }
-  .mode-toggle.active { border-color: var(--accent); color: #fff; }
-  .dest {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    font-size: 11px;
-    color: var(--muted);
-    white-space: nowrap;
+  .record.kept {
+    border: 2px solid var(--good);
+    background: var(--panel-2);
+    background: color-mix(in srgb, var(--good-bg) 60%, var(--panel-2));
+  }
+  .record.moved { border: 1px solid var(--danger-border); }
+  .record.moved .thumb { opacity: 0.72; filter: grayscale(20%); }
+  .keep-bar { min-height: 34px; display: flex; align-items: center; }
+  .keep-toggle { display: flex; align-items: center; gap: 8px; min-height: 34px; font-size: 12px; cursor: pointer; }
+  .keep-toggle input { width: 16px; height: 16px; accent-color: var(--muted); cursor: pointer; }
+  .record.kept .keep-toggle input { accent-color: var(--good); }
+  .keep-label {
+    font-weight: 700;
+    border-radius: 999px;
+    padding: 2px 8px;
+    border: 1px solid var(--border);
+  }
+  .keep-label.kept { color: #a8e8c4; background: var(--good-bg); border-color: var(--good); }
+  .keep-label.move { color: #ffc0c4; background: rgba(224,108,117,0.14); border-color: var(--danger-border); }
+  .keep-label.neutral { color: var(--muted); background: var(--panel); border-color: var(--border); }
+  .thumb-btn {
+    position: relative;
+    display: block;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: #101114;
+    cursor: zoom-in;
     overflow: hidden;
-    text-overflow: ellipsis;
   }
   .thumb {
+    display: block;
     width: 100%;
     height: 190px;
     object-fit: contain;
     background: #101114;
     border-radius: 4px;
-    cursor: zoom-in;
   }
+  .record-grid.two-records .thumb { height: 260px; }
+  .zoom-pill {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(16,17,20,0.82);
+    border: 1px solid var(--border);
+    color: var(--text);
+    font-size: 11px;
+    opacity: 0;
+    transition: opacity 0.12s;
+    pointer-events: none;
+  }
+  .thumb-btn:hover .zoom-pill, .thumb-btn:focus-visible .zoom-pill { opacity: 1; }
   .badges { display: flex; flex-wrap: wrap; gap: 5px; min-height: 4px; }
   .badge { font-size: 11px; padding: 1px 7px; }
-  .keep-badge { background: var(--good-bg); border-color: var(--good); color: #a8e8c4; }
+  .role-badge { border-color: #4a6fa5; color: #b9d2ff; }
+  .suggest-badge.suggested-kept { color: var(--accent); border-color: rgba(110,168,254,0.55); background: rgba(110,168,254,0.08); }
+  .suggest-badge.suggested-unkept { color: var(--muted); border-color: var(--border); background: transparent; }
   .companion-badge { background: var(--warn-bg); border-color: var(--warn); color: #f3d49a; }
-  .moved-badge { background: #2b2d3a; color: var(--muted); }
   .path { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; word-break: break-all; color: #d5d8de; }
-  .info { color: var(--muted); font-size: 12px; }
+  .info { color: var(--muted); font-size: 12px; word-break: break-all; }
+  .record-note { color: var(--muted); font-size: 12px; word-break: break-all; }
 
   #action-result {
     margin: 14px auto 0;
     max-width: 1400px;
     padding: 10px 18px;
     background: var(--panel);
-    border: 1px solid var(--good);
+    border: 1px solid var(--border);
     border-radius: var(--radius);
   }
   .result-title { font-weight: 600; margin-bottom: 6px; }
@@ -225,8 +310,10 @@
   .lightbox-stage video { max-width: 100%; max-height: 78vh; background: #000; }
   .lightbox-foot { display: flex; align-items: center; gap: 12px; }
   .lightbox-caption { flex: 1; color: var(--muted); font-size: 12px; word-break: break-all; }
+  .lightbox-keep { border-color: var(--border); }
+  .lightbox-keep.active { border-color: var(--good); color: #a8e8c4; background: var(--good-bg); }
 
-  #help .help-panel {
+  #help .help-panel, .modal-panel {
     background: var(--panel);
     border: 1px solid var(--border);
     border-radius: var(--radius);
@@ -234,65 +321,83 @@
     max-width: 520px;
     width: 100%;
   }
-  #help h2 { margin: 0 0 12px; font-size: 16px; }
+  #help h2, .modal-panel h2 { margin: 0 0 12px; font-size: 16px; }
   #help table { width: 100%; border-collapse: collapse; }
   #help td { padding: 4px 6px; vertical-align: top; }
   #help td.k { width: 130px; color: var(--accent); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-  #help .help-foot { margin-top: 14px; display: flex; justify-content: flex-end; }
+  #help .help-foot, .modal-actions { margin-top: 14px; display: flex; justify-content: flex-end; gap: 8px; }
+  .modal-panel { max-width: 480px; }
+  .modal-body p { margin: 6px 0; word-break: break-all; }
+  .modal-warning { color: var(--warn); border: 1px solid var(--warn); background: var(--warn-bg); border-radius: 6px; padding: 8px 10px; }
 </style>
 </head>
 <body>
-<header id="topbar">
-  <div class="brand">photodedupe <span id="flow-label"></span></div>
-  <div id="summary" class="summary"></div>
-  <div class="top-actions">
-    <button id="btn-undo" title="Undo last action (z)">Undo</button>
-    <button id="btn-help" title="Keyboard shortcuts (?)">Keyboard help</button>
+<div id="sticky-head">
+  <header id="topbar">
+    <div class="brand">photodedupe <span id="flow-label"></span></div>
+    <div id="summary" class="summary"></div>
+    <div class="top-actions">
+      <button id="btn-undo" type="button" title="Undo last action (z)">Undo</button>
+      <button id="btn-help" type="button" title="Keyboard shortcuts (?)">Keyboard help</button>
+    </div>
+    <div id="dedupe-folder" class="dedupe-folder"></div>
+  </header>
+  <div id="tabs">
+    <button class="tab active" type="button" data-tab="exact">Exact <span class="count" id="count-exact"></span></button>
+    <button class="tab" type="button" data-tab="near">Near <span class="count" id="count-near"></span></button>
+    <span id="tab-actions"></span>
   </div>
-</header>
-<div id="tabs">
-  <button class="tab active" data-tab="exact">Exact <span class="count" id="count-exact"></span></button>
-  <button class="tab" data-tab="near">Near <span class="count" id="count-near"></span></button>
-  <span id="tab-actions"></span>
 </div>
 <section id="action-result" class="hidden"></section>
 <main id="groups"></main>
 <div id="toast"></div>
 
-<div id="lightbox" class="overlay hidden">
+<div id="lightbox" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Photo preview">
   <div class="lightbox-inner">
     <div class="lightbox-head">
       <div class="lightbox-title"></div>
-      <button class="lightbox-close">Close (Esc)</button>
+      <button class="lightbox-close" type="button">Close (Esc)</button>
     </div>
     <div class="lightbox-stage"></div>
     <div class="lightbox-foot">
-      <button class="lightbox-prev">← Prev</button>
+      <button class="lightbox-prev" type="button">← Prev</button>
       <div class="lightbox-caption"></div>
-      <button class="lightbox-next">Next →</button>
+      <button id="lightbox-keep" class="lightbox-keep" type="button" aria-pressed="false">Keep this photo</button>
+      <button class="lightbox-next" type="button">Next →</button>
     </div>
   </div>
 </div>
 
-<div id="help" class="overlay hidden">
+<div id="help" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
   <div class="help-panel">
     <h2>Keyboard shortcuts</h2>
     <table>
-      <tr><td class="k">Click keep</td><td>Make that photo the only keep (single-select)</td></tr>
-      <tr><td class="k">Shift + click</td><td>Add/remove a keep without clearing the others</td></tr>
+      <tr><td class="k">Click checkbox</td><td>Tick the photos to keep (checkboxes are standard, multi-select)</td></tr>
+      <tr><td class="k">Click thumbnail</td><td>Open the photo in the lightbox</td></tr>
       <tr><td class="k">1 – 9</td><td>Make record n the only keep in the active group</td></tr>
-      <tr><td class="k">Shift + 1 – 9</td><td>Add/remove record n as a keep (multi-keep)</td></tr>
+      <tr><td class="k">Shift + 1 – 9</td><td>Toggle record n in/out (never below one keep)</td></tr>
       <tr><td class="k">Enter</td><td>Confirm active group (moves non-kept)</td></tr>
       <tr><td class="k">s</td><td>Skip active group</td></tr>
       <tr><td class="k">z</td><td>Undo last action</td></tr>
       <tr><td class="k">j / ↓</td><td>Next group</td></tr>
       <tr><td class="k">k / ↑</td><td>Previous group</td></tr>
       <tr><td class="k">?</td><td>Toggle this help</td></tr>
-      <tr><td class="k">Esc</td><td>Close lightbox / help</td></tr>
+      <tr><td class="k">Esc</td><td>Close lightbox / help / dialog</td></tr>
       <tr><td class="k">← / →</td><td>In lightbox: previous / next record in group</td></tr>
       <tr><td class="k">wheel / click</td><td>In lightbox: zoom image</td></tr>
     </table>
-    <div class="help-foot"><button class="help-close">Close</button></div>
+    <div class="help-foot"><button class="help-close" type="button">Close</button></div>
+  </div>
+</div>
+
+<div id="bulk-modal" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="bulk-modal-title">
+  <div class="modal-panel">
+    <h2 id="bulk-modal-title">Bulk apply exact suggestions</h2>
+    <div id="bulk-modal-body" class="modal-body"></div>
+    <div class="modal-actions">
+      <button id="bulk-cancel" type="button">Cancel</button>
+      <button id="bulk-apply" class="primary" type="button">Apply</button>
+    </div>
   </div>
 </div>
 
@@ -303,9 +408,10 @@
   var token = new URLSearchParams(location.search).get('token') || '';
   var session = null;
   var currentTab = 'exact';
+  var currentFilter = 'all';
   var activeGroupId = null;
   var selections = new Map();
-  var multiModes = new Map();
+  var isBusy = false;
   var lastResult = null;
   var lightboxState = null;
   var toastTimer = null;
@@ -320,9 +426,11 @@
         else if (k === 'checked') e.checked = !!v;
         else if (k === 'disabled') e.disabled = !!v;
         else if (k === 'text') e.textContent = v;
-        else if (k.indexOf('data-') === 0 || k === 'title' || k === 'src' || k === 'alt' ||
-                 k === 'type' || k === 'loading' || k === 'href' || k === 'target' ||
-                 k === 'controls' || k === 'autoplay' || k === 'playsinline') {
+        else if (k.indexOf('data-') === 0 || k.indexOf('aria-') === 0 ||
+                 k === 'title' || k === 'src' || k === 'alt' || k === 'type' ||
+                 k === 'loading' || k === 'href' || k === 'target' || k === 'role' ||
+                 k === 'for' || k === 'tabindex' || k === 'controls' ||
+                 k === 'autoplay' || k === 'playsinline') {
           e.setAttribute(k, v === true ? '' : v);
         } else {
           e[k] = v;
@@ -350,6 +458,15 @@
     var i = 0;
     while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
     return (v >= 10 ? v.toFixed(0) : v.toFixed(1)) + ' ' + units[i];
+  }
+
+  function baseName(path) {
+    var parts = String(path || '').split('/');
+    return parts[parts.length - 1] || String(path || '');
+  }
+
+  function shellQuote(s) {
+    return "'" + String(s).replace(/'/g, "'\\''") + "'";
   }
 
   function withToken(url) {
@@ -384,14 +501,30 @@
   function kindLabel(kind) {
     if (kind === 'exact') return 'Exact';
     if (kind === 'near') return 'Near';
-    if (kind === 'flowb_near') return 'Near · Flow B';
+    if (kind === 'flowb_near') return 'Near match';
     return kind;
   }
 
-  function groupsForTab(tab) {
+  function roleLabel(role) {
+    if (role === 'organised') return 'ORGANISED';
+    if (role === 'backlog') return 'BACKLOG';
+    return role ? role.toUpperCase() : '';
+  }
+
+  function allTabGroups(tab) {
     if (!session) return [];
     if (tab === 'exact') return session.groups.filter(function (g) { return g.kind === 'exact'; });
     return session.groups.filter(function (g) { return g.kind === 'near' || g.kind === 'flowb_near'; });
+  }
+
+  function groupsForTab(tab, filter) {
+    var base = allTabGroups(tab);
+    if (filter && filter !== 'all') base = base.filter(function (g) { return g.state === filter; });
+    return base;
+  }
+
+  function visibleGroups() {
+    return groupsForTab(currentTab, currentFilter);
   }
 
   function initialSelection(g) {
@@ -414,64 +547,6 @@
     return set;
   }
 
-  function isMulti(g) { return !!multiModes.get(g.id); }
-
-  /// Single-select default: make `recId` the only keep. Already-sole-keep stays kept.
-  function selectSoleKeep(g, recId) {
-    var set = selectionFor(g);
-    set.clear();
-    set.add(recId);
-  }
-
-  /// Toggle add/remove without clearing others, but never drop below one keep.
-  function toggleKeepId(g, recId) {
-    var set = selectionFor(g);
-    if (set.has(recId)) {
-      if (set.size > 1) set.delete(recId);
-    } else {
-      set.add(recId);
-    }
-  }
-
-  function movesForGroup(g) {
-    var set = selectionFor(g);
-    return g.records.filter(function (r) { return !set.has(r.id); });
-  }
-
-  function confirmLabel(g) {
-    var moves = movesForGroup(g).length;
-    var root = g.dedupe_root || (session && session.dedupe_root) || '';
-    if (moves === 0) return 'Confirm — keep all (nothing to move)';
-    return 'Confirm — move ' + moves + ' file' + (moves === 1 ? '' : 's') + ' to ' + root;
-  }
-
-  function keepHintText(g) {
-    return isMulti(g)
-      ? 'Multi-keep mode: click checkboxes to keep more than one'
-      : 'Click a photo to keep it · Shift-click to keep more than one';
-  }
-
-  function refreshGroupCard(g) {
-    if (!g) return;
-    var card = document.querySelector('.group-card[data-group-id="' + g.id + '"]');
-    if (!card) return;
-    var set = selectionFor(g);
-    card.querySelectorAll('input.keep-check').forEach(function (cb) {
-      cb.checked = set.has(cb.getAttribute('data-record-id'));
-    });
-    card.querySelectorAll('.record[data-record-id]').forEach(function (recEl) {
-      var id = recEl.getAttribute('data-record-id');
-      var kept = set.has(id);
-      recEl.classList.toggle('kept', kept);
-      var dest = recEl.querySelector('.dest');
-      if (dest) dest.classList.toggle('hidden', kept);
-    });
-    var btn = card.querySelector('.confirm-btn');
-    if (btn) btn.textContent = confirmLabel(g);
-    var hint = card.querySelector('.keep-hint');
-    if (hint) hint.textContent = keepHintText(g);
-  }
-
   function syncSelections(force) {
     if (!session) return;
     session.groups.forEach(function (g) {
@@ -482,15 +557,132 @@
     });
   }
 
-  function groupReclaimable(g) {
-    if (typeof g.reclaimable === 'number' && g.reclaimable > 0) return g.reclaimable;
-    var bytes = 0;
-    g.records.forEach(function (r) { if (!r.keep_suggested) bytes += r.size; });
-    return bytes;
+  function movesForGroup(g) {
+    var set = selectionFor(g);
+    return g.records.filter(function (r) { return !set.has(r.id); });
+  }
+
+  function keepRecordsForGroup(g) {
+    var set = selectionFor(g);
+    return g.records.filter(function (r) { return set.has(r.id); });
+  }
+
+  function movesBytesForGroup(g) {
+    return movesForGroup(g).reduce(function (acc, r) { return acc + (Number(r.size) || 0); }, 0);
+  }
+
+  function applyKeepChange(g, recId, want) {
+    var set = selectionFor(g);
+    var has = set.has(recId);
+    if (!want && has && set.size <= 1) {
+      toast('At least one file must be kept — check another first, or click Skip.', true);
+      return false;
+    }
+    if (want) set.add(recId); else set.delete(recId);
+    return true;
+  }
+
+  function toggleKeepId(g, recId) {
+    return applyKeepChange(g, recId, !selectionFor(g).has(recId));
+  }
+
+  function selectSoleKeep(g, recId) {
+    var set = selectionFor(g);
+    set.clear();
+    set.add(recId);
+  }
+
+  function dedupeRootFor(g) {
+    return (g && g.dedupe_root) || (session && session.dedupe_root) || '';
+  }
+
+  function relToDedupeRoot(abs, g) {
+    if (!abs) return '';
+    var root = String(dedupeRootFor(g)).replace(/\/+$/, '');
+    if (!root) return abs;
+    if (abs === root) return '';
+    if (abs.indexOf(root + '/') === 0) return abs.slice(root.length + 1);
+    return abs;
+  }
+
+  function movedInfoFor(g, rec) {
+    if (!Array.isArray(g.moved)) return null;
+    for (var i = 0; i < g.moved.length; i++) {
+      if (g.moved[i].src === rec.path) return g.moved[i];
+    }
+    return null;
+  }
+
+  function manifestForGroup(g) {
+    if (!session || !Array.isArray(session.actions)) return '';
+    for (var i = session.actions.length - 1; i >= 0; i--) {
+      var a = session.actions[i];
+      if (a && Array.isArray(a.group_ids) && a.group_ids.indexOf(g.id) >= 0 && a.manifest) {
+        return a.manifest;
+      }
+    }
+    return '';
+  }
+
+  function undoCommandForManifest(manifest) {
+    return 'photodedupe undo ' + shellQuote(manifest);
+  }
+
+  function planStripText(g) {
+    var kept = keepRecordsForGroup(g);
+    var moves = movesForGroup(g);
+    if (!moves.length) return 'Keep all ' + g.records.length + ' files · Nothing will move';
+    var keepText = kept.length === 1
+      ? 'Keep: ' + baseName(kept[0].path)
+      : 'Keep ' + kept.length + ': ' + kept.map(function (r) { return baseName(r.path); }).join(', ');
+    var bytes = moves.reduce(function (acc, r) { return acc + (Number(r.size) || 0); }, 0);
+    var moveText = 'Move ' + moves.length + ' file' + (moves.length === 1 ? '' : 's') +
+      ' (' + fmtBytes(bytes) + ') → ' +
+      moves.map(function (r) { return relToDedupeRoot(r.destination, g); }).join(', ');
+    return keepText + ' · ' + moveText;
+  }
+
+  function confirmLabel(g) {
+    var moves = movesForGroup(g);
+    if (!moves.length) return 'Confirm (keep all)';
+    var bytes = moves.reduce(function (acc, r) { return acc + (Number(r.size) || 0); }, 0);
+    return 'Confirm (move ' + moves.length + ' · ' + fmtBytes(bytes) + ')';
+  }
+
+  function keepLabelInfo(g, rec, idx, kept) {
+    if (g.state === 'resolved') {
+      return kept
+        ? { text: 'KEPT', cls: 'kept' }
+        : { text: 'MOVED', cls: 'move' };
+    }
+    if (g.state === 'skipped') {
+      return { text: (kept ? 'KEEP' : 'MOVE') + ' · #' + (idx + 1), cls: 'neutral' };
+    }
+    return kept
+      ? { text: 'KEEP · #' + (idx + 1), cls: 'kept' }
+      : { text: 'MOVE · #' + (idx + 1), cls: 'move' };
+  }
+
+  function recordNoteInfo(g, rec, kept, moved) {
+    if (g.state === 'resolved') {
+      if (kept) return { text: 'Left in place', title: '' };
+      var dst = moved ? moved.dst : (rec.destination || '');
+      return { text: 'Moved → ' + dst, title: dst };
+    }
+    if (g.state === 'skipped') return { text: '', title: '' };
+    if (kept) return { text: 'Stays in place', title: '' };
+    var rel = relToDedupeRoot(rec.destination, g);
+    return { text: '→ ' + rel, title: rec.destination || rel };
+  }
+
+  function suggestionBadgeInfo(rec, kept) {
+    var reason = rec.keep_reason || '';
+    if (kept) return { text: '★ Suggested' + (reason ? ': ' + reason : ''), cls: 'suggested-kept' };
+    return { text: 'Was suggested' + (reason ? ': ' + reason : ''), cls: 'suggested-unkept' };
   }
 
   function ensureActive() {
-    var visible = groupsForTab(currentTab);
+    var visible = visibleGroups();
     if (!visible.some(function (g) { return g.id === activeGroupId; })) {
       var open = visible.find(function (g) { return g.state === 'open'; });
       activeGroupId = open ? open.id : (visible.length ? visible[0].id : null);
@@ -500,6 +692,30 @@
   function activeGroup() {
     if (!session) return null;
     return session.groups.find(function (g) { return g.id === activeGroupId; }) || null;
+  }
+
+  function setActiveGroup(id) {
+    if (!id || activeGroupId === id) return;
+    activeGroupId = id;
+    document.querySelectorAll('.group-card').forEach(function (card) {
+      card.classList.toggle('active', card.getAttribute('data-group-id') === id);
+    });
+  }
+
+  function scrollActiveIntoView() {
+    var card = document.querySelector('.group-card.active');
+    if (card) card.scrollIntoView({ block: 'nearest' });
+  }
+
+  function nextOpenGroupAfter(id) {
+    var visible = visibleGroups();
+    if (!visible.length) return null;
+    var idx = visible.findIndex(function (g) { return g.id === id; });
+    for (var k = 1; k <= visible.length; k++) {
+      var g = visible[(idx + k + visible.length) % visible.length];
+      if (g && g.state === 'open') return g;
+    }
+    return null;
   }
 
   function renderSummary() {
@@ -526,8 +742,8 @@
     document.querySelectorAll('.tab').forEach(function (btn) {
       btn.classList.toggle('active', btn.getAttribute('data-tab') === currentTab);
     });
-    var exact = groupsForTab('exact');
-    var near = groupsForTab('near');
+    var exact = groupsForTab('exact', 'all');
+    var near = groupsForTab('near', 'all');
     var openExact = exact.filter(function (g) { return g.state === 'open'; }).length;
     var openNear = near.filter(function (g) { return g.state === 'open'; }).length;
     document.getElementById('count-exact').textContent = '(' + openExact + '/' + exact.length + ')';
@@ -535,132 +751,237 @@
 
     var actions = document.getElementById('tab-actions');
     clear(actions);
+
+    var filterBar = el('div', { class: 'filter-bar', role: 'group', 'aria-label': 'Filter groups' });
+    [['all', 'All'], ['open', 'Open'], ['resolved', 'Resolved'], ['skipped', 'Skipped']].forEach(function (pair) {
+      var value = pair[0];
+      var btn = el('button', {
+        type: 'button',
+        class: 'filter-btn' + (currentFilter === value ? ' active' : ''),
+        'aria-pressed': currentFilter === value ? 'true' : 'false'
+      }, [pair[1]]);
+      btn.addEventListener('click', function () {
+        if (currentFilter === value) return;
+        currentFilter = value;
+        activeGroupId = null;
+        render();
+      });
+      filterBar.appendChild(btn);
+    });
+    actions.appendChild(filterBar);
+
     if (currentTab === 'exact') {
       if (session.flow === 'match') {
         actions.appendChild(el('span', null, ['Exact matches are handled by the CLI: photodedupe match --apply']));
       } else {
-        var btn = el('button', { class: 'primary', id: 'btn-bulk' }, ['Bulk apply exact suggestions']);
-        btn.disabled = openExact === 0;
-        btn.addEventListener('click', bulkApplyExact);
+        var btn = el('button', { class: 'primary', id: 'btn-bulk', type: 'button' }, ['Bulk apply exact suggestions']);
+        btn.disabled = isBusy || openExact === 0;
+        btn.addEventListener('click', openBulkModal);
         actions.appendChild(btn);
       }
     }
   }
 
-  function renderGroup(g) {
-    var sel = selections.get(g.id) || initialSelection(g);
+  function renderRecord(g, rec, idx) {
+    var sel = selectionFor(g);
+    var kept = sel.has(rec.id);
+    var moved = movedInfoFor(g, rec);
+    var live = g.state !== 'skipped';
+    var recEl = el('div', {
+      class: 'record' + (live ? (kept ? ' kept' : ' moved') : ''),
+      'data-record-id': rec.id,
+      'data-record-index': String(idx)
+    });
+
+    var keepBar = el('div', { class: 'keep-bar' });
+    var cb = el('input', {
+      type: 'checkbox',
+      class: 'keep-check',
+      'data-record-id': rec.id,
+      checked: kept,
+      disabled: g.state !== 'open' || isBusy
+    });
+    cb.addEventListener('change', function () {
+      setActiveGroup(g.id);
+      if (g.state !== 'open' || isBusy) {
+        cb.checked = selectionFor(g).has(rec.id);
+        return;
+      }
+      applyKeepChange(g, rec.id, cb.checked);
+      refreshGroupCard(g);
+    });
+    var labelInfo = keepLabelInfo(g, rec, idx, kept);
+    var keepLabel = el('span', { class: 'keep-label ' + labelInfo.cls }, [labelInfo.text]);
+    var toggle = el('label', { class: 'keep-toggle' });
+    toggle.appendChild(cb);
+    toggle.appendChild(keepLabel);
+    keepBar.appendChild(toggle);
+    recEl.appendChild(keepBar);
+
+    var thumbBtn = el('button', {
+      type: 'button',
+      class: 'thumb-btn',
+      'aria-label': 'Zoom ' + baseName(rec.path)
+    });
+    thumbBtn.appendChild(el('img', {
+      class: 'thumb',
+      src: withToken(rec.thumb_url),
+      alt: rec.path,
+      loading: 'lazy'
+    }));
+    thumbBtn.appendChild(el('span', { class: 'zoom-pill' }, ['Zoom']));
+    thumbBtn.addEventListener('click', function () { openLightbox(g.id, idx); });
+    recEl.appendChild(thumbBtn);
+
+    var badges = el('div', { class: 'badges' });
+    if (rec.role) {
+      badges.appendChild(el('span', { class: 'badge role-badge role-' + rec.role }, [roleLabel(rec.role)]));
+    }
+    if (rec.keep_suggested) {
+      var sinfo = suggestionBadgeInfo(rec, kept);
+      badges.appendChild(el('span', {
+        class: 'badge suggest-badge ' + sinfo.cls,
+        title: rec.keep_reason || ''
+      }, [sinfo.text]));
+    }
+    (rec.badges || []).forEach(function (b) {
+      badges.appendChild(el('span', { class: 'badge companion-badge' }, [b]));
+    });
+    recEl.appendChild(badges);
+
+    recEl.appendChild(el('div', { class: 'path', title: rec.path }, [rec.path]));
+    var exifText = rec.exif_dt ? 'EXIF: ' + rec.exif_dt : 'No EXIF date';
+    recEl.appendChild(el('div', { class: 'info' }, [
+      rec.width + '×' + rec.height + ' · ' + fmtBytes(rec.size) + ' · ' + exifText
+    ]));
+    var note = recordNoteInfo(g, rec, kept, moved);
+    recEl.appendChild(el('div', {
+      class: 'record-note' + (note.text ? '' : ' hidden'),
+      title: note.title
+    }, [note.text]));
+    return recEl;
+  }
+
+  function renderGroup(g, index, total) {
     var card = el('section', {
       class: 'group-card' + (g.id === activeGroupId ? ' active' : '') + (g.state !== 'open' ? ' state-' + g.state : ''),
       'data-group-id': g.id
     });
-    card.addEventListener('click', function (e) {
-      if (e.target.closest('button,input,a,img,label')) return;
-      if (activeGroupId !== g.id) {
-        activeGroupId = g.id;
-        render();
-      }
-    });
+    card.addEventListener('click', function () { setActiveGroup(g.id); });
+    card.addEventListener('focusin', function () { setActiveGroup(g.id); });
 
     var head = el('div', { class: 'group-head' });
     var meta = el('div', { class: 'group-meta' });
     meta.appendChild(el('span', { class: 'kind-badge kind-' + g.kind }, [kindLabel(g.kind)]));
     meta.appendChild(el('span', { class: 'state-badge state-' + g.state }, [g.state]));
+    meta.appendChild(el('span', { class: 'group-counter' }, ['Group ' + (index + 1) + ' of ' + total]));
     if (g.state === 'open') {
-      meta.appendChild(el('span', { class: 'reclaim' }, ['reclaimable ' + fmtBytes(groupReclaimable(g))]));
-      meta.appendChild(el('span', { class: 'keep-hint' }, [keepHintText(g)]));
+      meta.appendChild(el('span', { class: 'reclaim' }, ['Moves ' + fmtBytes(movesBytesForGroup(g))]));
+      meta.appendChild(el('span', { class: 'keep-hint' }, ['Tick the photos to keep · click a photo to zoom']));
     }
     head.appendChild(meta);
 
     if (g.state === 'open') {
       var actions = el('div', { class: 'group-actions' });
-      var multiBtn = el('button', {
-        class: 'mode-toggle' + (isMulti(g) ? ' active' : ''),
-        title: 'Switch this group to checkbox mode to keep more than one'
-      }, [isMulti(g) ? 'Multi-keep: on' : 'Keep more than one']);
-      multiBtn.addEventListener('click', function (e) {
-        e.stopPropagation();
-        multiModes.set(g.id, !isMulti(g));
-        render();
-      });
-      var confirmBtn = el('button', { class: 'primary confirm-btn', title: 'Confirm (Enter)' }, [confirmLabel(g)]);
-      confirmBtn.addEventListener('click', function (e) { e.stopPropagation(); confirmGroup(g.id); });
-      var skipBtn = el('button', { title: 'Skip (s)' }, ['Skip']);
-      skipBtn.addEventListener('click', function (e) { e.stopPropagation(); skipGroup(g.id); });
-      actions.appendChild(multiBtn);
+      var confirmBtn = el('button', {
+        type: 'button',
+        class: 'primary confirm-btn',
+        title: 'Confirm (Enter)'
+      }, [confirmLabel(g)]);
+      confirmBtn.disabled = isBusy;
+      confirmBtn.addEventListener('click', function () { confirmGroup(g.id); });
+      var skipBtn = el('button', { type: 'button', class: 'skip-btn', title: 'Skip (s)' }, ['Skip']);
+      skipBtn.disabled = isBusy;
+      skipBtn.addEventListener('click', function () { skipGroup(g.id); });
       actions.appendChild(confirmBtn);
       actions.appendChild(skipBtn);
       head.appendChild(actions);
     }
     card.appendChild(head);
 
-    var grid = el('div', { class: 'record-grid' });
-    g.records.forEach(function (rec, idx) {
-      var recEl = el('div', {
-        class: 'record' + (rec.keep_suggested ? ' suggested' : '') + (sel.has(rec.id) ? ' kept' : ''),
-        'data-record-id': rec.id
-      });
-      var cb = el('input', {
-        type: 'checkbox',
-        class: 'keep-check',
-        'data-record-id': rec.id,
-        title: 'Click to make this the only keep · Shift-click to keep more than one',
-        checked: sel.has(rec.id),
-        disabled: g.state !== 'open'
-      });
-      cb.addEventListener('click', function (e) {
-        if (g.state !== 'open') return;
-        e.preventDefault();
-        if (e.shiftKey || isMulti(g)) {
-          toggleKeepId(g, rec.id);
-        } else {
-          selectSoleKeep(g, rec.id);
-        }
-        refreshGroupCard(g);
-      });
-      var toggle = el('label', { class: 'keep-toggle' });
-      toggle.appendChild(cb);
-      toggle.appendChild(document.createTextNode(' keep #' + (idx + 1)));
-      recEl.appendChild(toggle);
-
-      var img = el('img', {
-        class: 'thumb',
-        src: withToken(rec.thumb_url),
-        alt: rec.path,
-        loading: 'lazy'
-      });
-      img.addEventListener('click', function (e) {
-        e.stopPropagation();
-        openLightbox(g.id, idx);
-      });
-      recEl.appendChild(img);
-
-      var badges = el('div', { class: 'badges' });
-      if (rec.keep_suggested) {
-        var text = 'Suggested keep' + (rec.keep_reason ? ': ' + rec.keep_reason : '');
-        badges.appendChild(el('span', { class: 'badge keep-badge', title: text }, [text]));
+    if (g.state === 'open') {
+      var plan = el('div', { class: 'plan-strip' });
+      plan.appendChild(el('span', { class: 'plan-text' }, [planStripText(g)]));
+      card.appendChild(plan);
+    }
+    if (g.state === 'resolved') {
+      var manifest = manifestForGroup(g);
+      if (manifest) {
+        var undo = undoCommandForManifest(manifest);
+        var line = el('div', { class: 'resolved-line' });
+        line.appendChild(el('span', null, ['Manifest: ', el('code', { class: 'manifest-path' }, [manifest])]));
+        line.appendChild(el('span', null, ['Undo: ', el('code', { class: 'undo-command' }, [undo])]));
+        var copy = el('button', { type: 'button', class: 'copy-undo' }, ['Copy']);
+        copy.addEventListener('click', function () { copyText(undo); });
+        line.appendChild(copy);
+        card.appendChild(line);
       }
-      (rec.badges || []).forEach(function (b) {
-        badges.appendChild(el('span', { class: 'badge companion-badge' }, [b]));
-      });
-      if (g.state === 'resolved' && Array.isArray(g.moved) && g.moved.some(function (m) { return m.src === rec.path; })) {
-        badges.appendChild(el('span', { class: 'badge moved-badge' }, ['moved']));
-      }
-      recEl.appendChild(badges);
+    }
 
-      recEl.appendChild(el('div', { class: 'path', title: rec.path }, [rec.path]));
-      recEl.appendChild(el('div', { class: 'info' }, [
-        rec.width + '×' + rec.height + ' · ' + fmtBytes(rec.size)
-      ]));
-      if (rec.destination) {
-        recEl.appendChild(el('div', {
-          class: 'dest' + (sel.has(rec.id) ? ' hidden' : ''),
-          title: rec.destination
-        }, ['→ ' + rec.destination]));
-      }
-      grid.appendChild(recEl);
-    });
+    var grid = el('div', { class: 'record-grid' + (g.records.length === 2 ? ' two-records' : '') });
+    g.records.forEach(function (rec, idx) { grid.appendChild(renderRecord(g, rec, idx)); });
     card.appendChild(grid);
     return card;
+  }
+
+  function refreshGroupCard(g) {
+    if (!g) return;
+    var card = document.querySelector('.group-card[data-group-id="' + g.id + '"]');
+    if (!card) return;
+    var sel = selectionFor(g);
+    if (g.state === 'open') {
+      var reclaim = card.querySelector('.reclaim');
+      if (reclaim) reclaim.textContent = 'Moves ' + fmtBytes(movesBytesForGroup(g));
+      var planText = card.querySelector('.plan-text');
+      if (planText) planText.textContent = planStripText(g);
+    }
+    var confirmBtn = card.querySelector('.confirm-btn');
+    if (confirmBtn) {
+      confirmBtn.textContent = confirmLabel(g);
+      confirmBtn.disabled = isBusy;
+    }
+    var skipBtn = card.querySelector('.skip-btn');
+    if (skipBtn) skipBtn.disabled = isBusy;
+
+    card.querySelectorAll('.record[data-record-id]').forEach(function (recEl) {
+      var recId = recEl.getAttribute('data-record-id');
+      var rec = null;
+      var idx = 0;
+      for (var i = 0; i < g.records.length; i++) {
+        if (g.records[i].id === recId) { rec = g.records[i]; idx = i; break; }
+      }
+      if (!rec) return;
+      var kept = sel.has(rec.id);
+      var moved = movedInfoFor(g, rec);
+      var live = g.state !== 'skipped';
+      recEl.classList.toggle('kept', live && kept);
+      recEl.classList.toggle('moved', live && !kept);
+      var cb = recEl.querySelector('.keep-check');
+      if (cb) {
+        cb.checked = kept;
+        cb.disabled = g.state !== 'open' || isBusy;
+      }
+      var label = recEl.querySelector('.keep-label');
+      if (label) {
+        var li = keepLabelInfo(g, rec, idx, kept);
+        label.className = 'keep-label ' + li.cls;
+        label.textContent = li.text;
+      }
+      var badge = recEl.querySelector('.suggest-badge');
+      if (badge) {
+        var si = suggestionBadgeInfo(rec, kept);
+        badge.className = 'badge suggest-badge ' + si.cls;
+        badge.textContent = si.text;
+      }
+      var note = recEl.querySelector('.record-note');
+      if (note) {
+        var ni = recordNoteInfo(g, rec, kept, moved);
+        note.textContent = ni.text;
+        note.title = ni.title;
+        note.classList.toggle('hidden', !ni.text);
+      }
+    });
+    if (lightboxState && lightboxState.groupId === g.id) updateLightboxKeepButton();
   }
 
   function copyText(text) {
@@ -707,7 +1028,7 @@
       var row = el('div', { class: 'result-undo' });
       row.appendChild(el('span', null, ['Undo command:']));
       row.appendChild(el('code', { class: 'undo-command' }, [lastResult.undoCommand]));
-      var copyBtn = el('button', { class: 'copy-undo', title: 'Copy undo command' }, ['Copy']);
+      var copyBtn = el('button', { type: 'button', class: 'copy-undo', title: 'Copy undo command' }, ['Copy']);
       copyBtn.addEventListener('click', function () { copyText(lastResult.undoCommand); });
       row.appendChild(copyBtn);
       box.appendChild(row);
@@ -718,35 +1039,71 @@
     data = data || {};
     var moves = Array.isArray(data.moved) ? data.moved : [];
     var manifest = data.manifest || '';
-    var undoCommand = data.undo_command || (manifest ? 'photodedupe undo ' + manifest : '');
+    var undoCommand = data.undo_command || (manifest ? undoCommandForManifest(manifest) : '');
     lastResult = { title: title, moves: moves, manifest: manifest, undoCommand: undoCommand };
     renderActionResult();
+  }
+
+  function updateBusyState() {
+    document.querySelectorAll('.confirm-btn, .skip-btn').forEach(function (b) { b.disabled = isBusy; });
+    document.querySelectorAll('.keep-check').forEach(function (cb) {
+      var card = cb.closest ? cb.closest('.group-card') : null;
+      var gid = card ? card.getAttribute('data-group-id') : null;
+      var g = gid && session ? session.groups.find(function (x) { return x.id === gid; }) : null;
+      cb.disabled = isBusy || !g || g.state !== 'open';
+    });
+    var bulk = document.getElementById('btn-bulk');
+    if (bulk) {
+      var openExact = session ? groupsForTab('exact', 'all').filter(function (g) { return g.state === 'open'; }).length : 0;
+      bulk.disabled = isBusy || openExact === 0;
+    }
+    var modalApply = document.getElementById('bulk-apply');
+    if (modalApply) modalApply.disabled = isBusy;
+    var undo = document.getElementById('btn-undo');
+    if (undo) undo.disabled = isBusy || !session || !(session.actions && session.actions.length);
+    if (lightboxState) updateLightboxKeepButton();
+  }
+
+  function setBusy(v) {
+    isBusy = v;
+    updateBusyState();
   }
 
   function render() {
     if (!session) return;
     document.getElementById('flow-label').textContent =
-      session.flow === 'match' ? 'Flow B · match --ui' : 'Flow A · review';
+      session.flow === 'match' ? 'Match review' : 'Flow A · review';
+    var dedupeEl = document.getElementById('dedupe-folder');
+    dedupeEl.textContent = session.dedupe_root ? 'Dedupe folder: ' + session.dedupe_root : '';
+    dedupeEl.title = session.dedupe_root || '';
     renderSummary();
     renderTabs();
     ensureActive();
     renderActionResult();
     var main = document.getElementById('groups');
     clear(main);
-    var visible = groupsForTab(currentTab);
+    var visible = visibleGroups();
     if (!visible.length) {
-      var msg = currentTab === 'exact'
-        ? (session.flow === 'match'
-            ? 'No exact groups in the Flow B UI — run photodedupe match --apply for exact copies.'
-            : 'No exact duplicate groups.')
-        : 'No near-duplicate groups.';
+      var all = groupsForTab(currentTab, 'all');
+      var msg;
+      if (all.length && currentFilter !== 'all') {
+        msg = 'No groups match this filter.';
+      } else if (currentTab === 'exact') {
+        msg = session.flow === 'match'
+          ? 'No exact groups in the Flow B UI — run photodedupe match --apply for exact copies.'
+          : 'No exact duplicate groups.';
+      } else {
+        msg = 'No near-duplicate groups.';
+      }
       main.appendChild(el('div', { class: 'empty' }, [msg]));
+      updateBusyState();
       return;
     }
-    visible.forEach(function (g) { main.appendChild(renderGroup(g)); });
+    visible.forEach(function (g, i) { main.appendChild(renderGroup(g, i, visible.length)); });
+    updateBusyState();
   }
 
-  function applyGroups(groups, summary) {
+  function applyGroups(groups, summary, doRender) {
     if (!session) return;
     if (Array.isArray(groups)) {
       groups.forEach(function (ug) {
@@ -756,35 +1113,51 @@
       });
     }
     if (summary) session.summary = summary;
-    render();
+    if (doRender !== false) render();
   }
 
   async function confirmGroup(id) {
+    if (isBusy || !session) return;
     var g = session.groups.find(function (x) { return x.id === id; });
     if (!g || g.state !== 'open') return;
+    setActiveGroup(id);
     var set = selectionFor(g);
     var keep = Array.from(set);
     if (!keep.length) { toast('Select at least one record to keep', true); return; }
+    setBusy(true);
     try {
       var data = await api('/api/group/' + encodeURIComponent(id) + '/resolve', {
         method: 'POST',
         body: { keep: keep }
       });
-      applyGroups(data.groups || [data.group], data.summary);
+      if (data.manifest) {
+        if (!Array.isArray(session.actions)) session.actions = [];
+        session.actions.push({ manifest: data.manifest, kind: 'group', group_ids: [id] });
+      }
+      applyGroups(data.groups || [data.group], data.summary, false);
+      var next = nextOpenGroupAfter(id);
+      if (next) activeGroupId = next.id;
+      render();
+      if (next) scrollActiveIntoView();
       var moved = data.moved_files || 0;
       setActionResult(
-        moved > 0
-          ? 'Moved ' + moved + ' file(s) from this group'
-          : 'Resolved group with no files moved',
+        moved > 0 ? 'Moved ' + moved + ' file(s) from this group' : 'Resolved group with no files moved',
         data
       );
       toast('Moved ' + moved + ' file(s) to dedupe');
     } catch (err) {
       toast('Resolve failed: ' + err.message, true);
+    } finally {
+      setBusy(false);
     }
   }
 
   async function skipGroup(id) {
+    if (isBusy || !session) return;
+    var g = session.groups.find(function (x) { return x.id === id; });
+    if (!g || g.state !== 'open') return;
+    setActiveGroup(id);
+    setBusy(true);
     try {
       var data = await api('/api/group/' + encodeURIComponent(id) + '/skip', {
         method: 'POST',
@@ -794,52 +1167,87 @@
       toast('Group skipped');
     } catch (err) {
       toast('Skip failed: ' + err.message, true);
+    } finally {
+      setBusy(false);
     }
   }
 
   async function undoLast() {
+    if (isBusy || !session) return;
+    setBusy(true);
     try {
       var data = await api('/api/undo', { method: 'POST', body: {} });
-      applyGroups(data.groups || [], data.summary);
-      if (data.restored_count > 0) {
+      var failures = data.failures || [];
+      if (data.restored_count > 0 && failures.length === 0) {
+        if (Array.isArray(session.actions) && session.actions.length) session.actions.pop();
         lastResult = null;
-        renderActionResult();
         toast('Restored ' + data.restored_count + ' file(s)');
+      } else if (failures.length) {
+        toast('Undo failed for ' + failures.length + ' file(s)', true);
+      } else {
+        toast('Nothing to undo');
       }
-      else if (data.failures && data.failures.length) toast('Undo failed for ' + data.failures.length + ' file(s)', true);
-      else toast('Nothing to undo');
+      applyGroups(data.groups || [], data.summary);
     } catch (err) {
       toast('Undo failed: ' + err.message, true);
+    } finally {
+      setBusy(false);
     }
   }
 
-  async function bulkApplyExact() {
-    var open = groupsForTab('exact').filter(function (g) { return g.state === 'open'; });
+  function openBulkModal() {
+    if (!session || isBusy) return;
+    var open = groupsForTab('exact', 'all').filter(function (g) { return g.state === 'open'; });
     if (!open.length) return;
-    var files = 0, bytes = 0;
+    var files = 0;
+    var bytes = 0;
     open.forEach(function (g) {
       g.records.forEach(function (r) {
-        if (!r.keep_suggested) { files++; bytes += r.size; }
+        if (!r.keep_suggested) { files++; bytes += Number(r.size) || 0; }
       });
     });
-    var ok = window.confirm(
-      'Apply the suggested keep to ' + open.length + ' exact group(s)?\n' +
-      files + ' file(s) will be moved (' + fmtBytes(bytes) + ') to ' +
-      (session.dedupe_root || 'the dedupe root') + '.'
-    );
-    if (!ok) return;
+    var body = document.getElementById('bulk-modal-body');
+    clear(body);
+    body.appendChild(el('p', null, ['Exact groups: ' + open.length]));
+    body.appendChild(el('p', null, ['Files to move: ' + files + ' (' + fmtBytes(bytes) + ')']));
+    body.appendChild(el('p', null, ['Dedupe root: ' + (session.dedupe_root || '')]));
+    body.appendChild(el('p', { class: 'modal-warning' }, [
+      'Uses the suggested keep for every open exact group (manual checkbox changes on exact groups are ignored).'
+    ]));
+    document.getElementById('bulk-modal').classList.remove('hidden');
+    var cancel = document.getElementById('bulk-cancel');
+    if (cancel) cancel.focus();
+  }
+
+  function closeBulkModal() {
+    document.getElementById('bulk-modal').classList.add('hidden');
+  }
+
+  async function doBulkApply() {
+    if (isBusy || !session) return;
+    var open = groupsForTab('exact', 'all').filter(function (g) { return g.state === 'open'; });
+    if (!open.length) { closeBulkModal(); return; }
+    setBusy(true);
     try {
       var data = await api('/api/exact/bulk', { method: 'POST', body: {} });
+      closeBulkModal();
+      if (data.manifest) {
+        if (!Array.isArray(session.actions)) session.actions = [];
+        session.actions.push({
+          manifest: data.manifest,
+          kind: 'bulk',
+          group_ids: data.groups_resolved || []
+        });
+      }
       applyGroups(data.groups || [], data.summary);
       var moved = data.moved_files || 0;
       var groupsDone = (data.groups_resolved || []).length;
-      setActionResult(
-        'Bulk apply: moved ' + moved + ' file(s) from ' + groupsDone + ' group(s)',
-        data
-      );
+      setActionResult('Bulk apply: moved ' + moved + ' file(s) from ' + groupsDone + ' group(s)', data);
       toast('Moved ' + moved + ' file(s) from ' + groupsDone + ' group(s)');
     } catch (err) {
       toast('Bulk apply failed: ' + err.message, true);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -862,17 +1270,18 @@
   }
 
   function moveActive(delta) {
-    var visible = groupsForTab(currentTab);
+    if (!session) return;
+    var visible = visibleGroups();
     if (!visible.length) return;
     var idx = visible.findIndex(function (g) { return g.id === activeGroupId; });
-    if (idx < 0) idx = 0; else idx = Math.max(0, Math.min(visible.length - 1, idx + delta));
-    activeGroupId = visible[idx].id;
-    render();
-    var card = document.querySelector('.group-card.active');
-    if (card) card.scrollIntoView({ block: 'nearest' });
+    if (idx < 0) idx = 0;
+    else idx = Math.max(0, Math.min(visible.length - 1, idx + delta));
+    setActiveGroup(visible[idx].id);
+    scrollActiveIntoView();
   }
 
   function openLightbox(groupId, index) {
+    setActiveGroup(groupId);
     lightboxState = { groupId: groupId, index: index, scale: 1 };
     document.getElementById('lightbox').classList.remove('hidden');
     renderLightbox();
@@ -897,6 +1306,20 @@
     renderLightbox();
   }
 
+  function updateLightboxKeepButton() {
+    var btn = document.getElementById('lightbox-keep');
+    if (!btn) return;
+    if (!lightboxState || !session) { btn.disabled = true; return; }
+    var g = session.groups.find(function (x) { return x.id === lightboxState.groupId; });
+    var rec = g && g.records[lightboxState.index];
+    if (!g || !rec) { btn.disabled = true; return; }
+    var kept = selectionFor(g).has(rec.id);
+    btn.textContent = kept ? '✓ Kept — click to move' : 'Keep this photo';
+    btn.classList.toggle('active', kept);
+    btn.setAttribute('aria-pressed', kept ? 'true' : 'false');
+    btn.disabled = isBusy || g.state !== 'open';
+  }
+
   function renderLightbox() {
     if (!lightboxState || !session) return;
     var lb = document.getElementById('lightbox');
@@ -909,7 +1332,9 @@
     if (!rec) { closeLightbox(); return; }
     clear(stage);
     title.textContent = rec.path + '  (' + (lightboxState.index + 1) + ' / ' + g.records.length + ')';
-    caption.textContent = rec.width + '×' + rec.height + ' · ' + fmtBytes(rec.size) + ' · ' + rec.path;
+    var exifText = rec.exif_dt ? 'EXIF: ' + rec.exif_dt : 'No EXIF date';
+    caption.textContent = rec.width + '×' + rec.height + ' · ' + fmtBytes(rec.size) + ' · ' + exifText + ' · ' + rec.path;
+    updateLightboxKeepButton();
     var url = withToken(rec.full_url);
     var isVideo = /\.(mp4|mov|m4v|3gp|avi)$/i.test(rec.path);
     stage.onwheel = null;
@@ -946,6 +1371,14 @@
     h.classList.toggle('hidden', !show);
   }
 
+  function isModalOpen() {
+    return !document.getElementById('bulk-modal').classList.contains('hidden');
+  }
+
+  function isHelpOpen() {
+    return !document.getElementById('help').classList.contains('hidden');
+  }
+
   function digitFromEvent(e) {
     var m = /^(?:Digit|Numpad)([1-9])$/.exec(e.code || '');
     if (m) return parseInt(m[1], 10) - 1;
@@ -954,8 +1387,17 @@
   }
 
   function onKeyDown(e) {
-    if (e.target && /^(TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
-    if (e.target && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') return;
+    var t = e.target;
+    if (t && /^(TEXTAREA|SELECT)$/.test(t.tagName)) return;
+    if (t && t.tagName === 'INPUT' && t.type !== 'checkbox') return;
+    if (isModalOpen()) {
+      if (e.key === 'Escape') { closeBulkModal(); e.preventDefault(); }
+      return;
+    }
+    if (isHelpOpen()) {
+      if (e.key === 'Escape' || e.key === '?') { toggleHelp(false); e.preventDefault(); }
+      return;
+    }
     if (lightboxState) {
       if (e.key === 'Escape') { closeLightbox(); e.preventDefault(); }
       else if (e.key === 'ArrowLeft') { stepLightbox(-1); e.preventDefault(); }
@@ -963,8 +1405,12 @@
       else if (e.key === '?') { toggleHelp(); e.preventDefault(); }
       return;
     }
+    // Leave Enter / single-letter keys to focused buttons and links (Tab-to-Skip + Enter).
+    if (t && (t.tagName === 'BUTTON' || t.tagName === 'A')) {
+      if (e.key === 'Enter' || (e.key && e.key.length === 1)) return;
+    }
     if (e.key === '?') { toggleHelp(); e.preventDefault(); return; }
-    if (e.key === 'Escape') { toggleHelp(false); return; }
+    if (e.key === 'Escape') { return; }
     var digitIdx = digitFromEvent(e);
     if (digitIdx >= 0) {
       if (e.shiftKey) toggleKeepByIndex(digitIdx);
@@ -974,13 +1420,13 @@
     }
     if (e.key === 'Enter') {
       var g = activeGroup();
-      if (g && g.state === 'open') confirmGroup(g.id);
+      if (g && g.state === 'open' && !isBusy) confirmGroup(g.id);
       e.preventDefault();
       return;
     }
     if (e.key === 's' || e.key === 'S') {
       var gs = activeGroup();
-      if (gs && gs.state === 'open') skipGroup(gs.id);
+      if (gs && gs.state === 'open' && !isBusy) skipGroup(gs.id);
       e.preventDefault();
       return;
     }
@@ -1002,9 +1448,29 @@
     document.getElementById('btn-undo').addEventListener('click', undoLast);
     document.getElementById('btn-help').addEventListener('click', function () { toggleHelp(); });
     document.querySelector('#help .help-close').addEventListener('click', function () { toggleHelp(false); });
+    var helpOverlay = document.getElementById('help');
+    helpOverlay.addEventListener('click', function (e) { if (e.target === helpOverlay) toggleHelp(false); });
+
     document.querySelector('.lightbox-close').addEventListener('click', closeLightbox);
     document.querySelector('.lightbox-prev').addEventListener('click', function () { stepLightbox(-1); });
     document.querySelector('.lightbox-next').addEventListener('click', function () { stepLightbox(1); });
+    document.getElementById('lightbox-keep').addEventListener('click', function () {
+      if (!lightboxState || !session || isBusy) return;
+      var g = session.groups.find(function (x) { return x.id === lightboxState.groupId; });
+      var rec = g && g.records[lightboxState.index];
+      if (!g || !rec || g.state !== 'open') return;
+      toggleKeepId(g, rec.id);
+      refreshGroupCard(g);
+      updateLightboxKeepButton();
+    });
+    var lightboxOverlay = document.getElementById('lightbox');
+    lightboxOverlay.addEventListener('click', function (e) { if (e.target === lightboxOverlay) closeLightbox(); });
+
+    document.getElementById('bulk-cancel').addEventListener('click', closeBulkModal);
+    document.getElementById('bulk-apply').addEventListener('click', doBulkApply);
+    var bulkModal = document.getElementById('bulk-modal');
+    bulkModal.addEventListener('click', function (e) { if (e.target === bulkModal) closeBulkModal(); });
+
     document.addEventListener('keydown', onKeyDown);
   }
 
@@ -1012,6 +1478,8 @@
     bindUi();
     try {
       session = await api('/api/session');
+      if (!Array.isArray(session.groups)) session.groups = [];
+      if (!Array.isArray(session.actions)) session.actions = [];
       syncSelections(true);
       var hasExact = groupsForTab('exact').length > 0;
       var hasNear = groupsForTab('near').length > 0;

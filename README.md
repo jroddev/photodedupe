@@ -80,16 +80,23 @@ photodedupe review ~/Pictures --workers 2
   `--no-open` (an `xdg-open` failure is ignored; the URL is still printed).
 - Per-run random 32-hex token: required as `?token=` on the page, and as `X-PD-Token` header
   (or JSON `token` field / query param) on API calls. Missing/wrong token → 403.
-- Exact tab: cards whose keep control is single-select (clicking a photo's keep control makes
-  it the only keep; Shift-click or the per-group **Keep more than one** toggle switches that
-  group to multi-keep), plus a confirmed **Bulk apply exact suggestions** button. Near tab:
-  same cards plus suggested-keep badge/reason and `.MOV`/`.AAE` companion warnings. Each
-  non-kept record shows `→ <destination>`, and the Confirm button shows how many files will
-  move and to which dedupe root. Click a thumbnail for the lightbox (full-res image or
-  `<video>` for video mime types; `/file/<id>` supports HTTP Range).
-- Keyboard: `1`–`9` make record n the only keep, Shift+`1`–`9` add/remove a keep without
-  clearing others, `Enter` confirm group, `s` skip, `z` undo, `j`/`k` or `↓`/`↑` next/prev
-  group, `?` shortcuts; in the lightbox `←`/`→` step records, wheel/click zooms, `Esc` closes.
+- Exact tab: cards with standard multi-select keep checkboxes (the suggested keep is
+  pre-checked; unchecking the last keep is reverted with a toast), plus a confirmed **Bulk
+  apply exact suggestions** button with an in-page modal. Near tab: same cards plus a
+  suggested-keep badge/reason, role labels for Flow B (`ORGANISED`/`BACKLOG`) and `.MOV`/`.AAE`
+  companion warnings. Each card has a plan strip (`Keep: … · Move N files (size) → relative
+  destinations`), each non-kept record shows its destination relative to the dedupe root, the
+  Confirm button shows the move count/size, and the top chrome shows the dedupe folder. Filter
+  by All/Open/Resolved/Skipped; click a thumbnail (hover/focus shows a Zoom pill) for the
+  lightbox (full-res image or `<video>` for video mime types; `/file/<id>` supports HTTP Range)
+  with a Keep-this-photo toggle. Resolved cards show KEPT/MOVED pills plus the manifest and
+  copyable shell-quoted `photodedupe undo '<manifest>'` command, and confirm auto-advances to
+  the next open group.
+- Keyboard: `1`–`9` make record n the only keep, Shift+`1`–`9` toggle record n in/out (never
+  below one keep), `Enter` confirm active group, `s` skip, `z` undo, `j`/`k` or `↓`/`↑`
+  next/prev group, `?` shortcuts; in the lightbox `←`/`→` step records, wheel/click zooms,
+  `Esc` closes. Enter/single-letter shortcuts are ignored while a button or link is focused or
+  a help/modal overlay is open.
 - Dedupe destination: `--out` if given, else `<first root>/_photodedupe/dedupe`. Single root:
   `<dedupe-root>/<relative path>`. Multiple roots: `<dedupe-root>/<root-basename>/<relative path>`.
 - Moves go through the shared safe mover (collision suffix, fsync manifest + summary, cross-FS
@@ -136,7 +143,7 @@ photodedupe match --organized A --backlog B --ui [--port N] [--no-open] [--out D
 | Method & path | Purpose |
 | --- | --- |
 | `GET /?token=…` | Embedded single-page UI |
-| `GET /api/session` | Session JSON: groups (kind `exact`/`near`/`flowb_near`, state `open`/`resolved`/`skipped`, `dedupe_root`), records (`id`, `path`, `size`, `width`, `height`, `keep_suggested`, `keep_reason`, `badges`, `thumb_url`, `full_url`, `destination`), summary |
+| `GET /api/session` | Session JSON: groups (kind `exact`/`near`/`flowb_near`, state `open`/`resolved`/`skipped`, `dedupe_root`), records (`id`, `path`, `size`, `width`, `height`, `keep_suggested`, `keep_reason`, `badges`, `thumb_url`, `full_url`, `destination`, `role`, `exif_dt`), summary |
 | `GET /thumb/<record-id>` | Cached 512px JPEG thumbnail (`<cache-dir>/thumbs/`) |
 | `GET /file/<record-id>` | Original bytes; `Accept-Ranges: bytes`, 206 + `Content-Range` on `Range`, 200 otherwise; correct image/video `Content-Type` |
 | `POST /api/group/<group-id>/resolve` | Body `{"keep": [record-id, …]}`; keeps exactly those, moves the rest via the shared mover, returns moved files, manifest path, `undo_command` + updated group/summary |

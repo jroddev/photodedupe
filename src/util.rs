@@ -148,6 +148,11 @@ pub fn path_to_string(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
 
+/// Quote a string for a POSIX shell command: wrap in single quotes and escape `'` as `'\''`.
+pub fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
 /// Canonicalize if possible, otherwise make absolute (lexically) without requiring existence.
 pub fn absolutize_best(path: &Path) -> PathBuf {
     if let Ok(c) = path.canonicalize() {
@@ -218,6 +223,12 @@ mod tests {
         assert_eq!(parts.next().unwrap().len(), 4);
         assert_eq!(parts.next().unwrap().len(), 12);
         assert_ne!(u, gen_uuid());
+    }
+
+    #[test]
+    fn shell_quote_handles_spaces_and_quotes() {
+        assert_eq!(shell_quote("/tmp/a b.jsonl"), "'/tmp/a b.jsonl'");
+        assert_eq!(shell_quote("/tmp/it's.jsonl"), "'/tmp/it'\\''s.jsonl'");
     }
 
     #[test]

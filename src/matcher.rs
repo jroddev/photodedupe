@@ -465,7 +465,7 @@ pub fn format_apply_outcome(applied: &[MoveRecord], manifest: Option<&Path>) -> 
                 applied.len(),
                 bytes,
                 manifest.display(),
-                manifest.display()
+                util::shell_quote(&manifest.to_string_lossy())
             )
         }
         None => "Applied: nothing to move (no exact matches).\n".to_string(),

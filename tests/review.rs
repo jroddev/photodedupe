@@ -3,6 +3,7 @@ mod common;
 use common::*;
 use photodedupe::server::{ServerOptions, RunningServer, start_server};
 use photodedupe::session;
+use photodedupe::util;
 use serde_json::Value;
 use std::fs;
 use std::io::{Read, Write};
@@ -183,6 +184,9 @@ fn review_server_auth_session_thumbs_and_range() {
         "badges",
         "thumb_url",
         "full_url",
+        "destination",
+        "role",
+        "exif_dt",
     ] {
         assert!(a_rec.get(field).is_some(), "record missing {field}");
     }
@@ -194,9 +198,13 @@ fn review_server_auth_session_thumbs_and_range() {
         exact["dedupe_root"].as_str().unwrap(),
         expected_dedupe_root.to_string_lossy().as_ref()
     );
-    assert!(html.contains("Shift-click to keep more than one"));
-    assert!(html.contains("Keep more than one"));
+    assert!(html.contains("Tick the photos to keep · click a photo to zoom"));
+    assert!(html.contains("Dedupe folder:"));
+    assert!(html.contains("No EXIF date"));
+    assert!(html.contains("role=\"dialog\""));
     assert!(html.contains("→ "));
+    assert!(!html.contains("Keep more than one"), "multi-keep mode is gone");
+    assert!(!html.contains("multiModes"), "multiModes is gone");
     assert_eq!(a_rec["width"], 160);
     assert_eq!(a_rec["height"], 120);
     assert_eq!(a_rec["size"], base.len() as u64);
@@ -348,7 +356,7 @@ fn review_resolve_undo_round_trip_and_auth() {
     assert!(manifest.contains("_photodedupe/runs/"));
     assert_eq!(
         resolved["undo_command"].as_str().unwrap(),
-        format!("photodedupe undo {manifest}")
+        format!("photodedupe undo {}", util::shell_quote(&manifest))
     );
     let manifest_text = fs::read_to_string(&manifest).unwrap();
     assert!(manifest_text.lines().any(|l| l.contains("copy.jpg")));
@@ -586,7 +594,7 @@ fn review_bulk_exact_moves_several_groups_and_undoes() {
     let manifest = out["manifest"].as_str().unwrap().to_string();
     assert_eq!(
         out["undo_command"].as_str().unwrap(),
-        format!("photodedupe undo {manifest}")
+        format!("photodedupe undo {}", util::shell_quote(&manifest))
     );
     let lines: Vec<String> = fs::read_to_string(&manifest)
         .unwrap()
@@ -651,6 +659,10 @@ fn flow_b_ui_lists_near_matches_and_resolves_backlog_copy() {
     assert!(recs[1]["path"].as_str().unwrap().ends_with("backlog/near.jpg"));
     assert_eq!(recs[0]["keep_suggested"], true);
     assert_eq!(recs[1]["keep_suggested"], false);
+    assert_eq!(recs[0]["role"], "organised");
+    assert_eq!(recs[1]["role"], "backlog");
+    assert!(recs[0].get("exif_dt").is_some());
+    assert!(recs[1].get("exif_dt").is_some());
     let dedupe_root = backlog.join("_photodedupe/dedupe");
     assert_eq!(
         recs[1]["destination"].as_str().unwrap(),
@@ -748,7 +760,7 @@ fn review_destinations_collision_suffix_single_keep_and_preflight() {
     let manifest = resolved["manifest"].as_str().unwrap().to_string();
     assert_eq!(
         resolved["undo_command"].as_str().unwrap(),
-        format!("photodedupe undo {manifest}")
+        format!("photodedupe undo {}", util::shell_quote(&manifest))
     );
     assert_eq!(resolved["moved_files"], 1);
     // a.jpg moved to the destination the session advertised.
@@ -776,6 +788,29 @@ fn review_destinations_collision_suffix_single_keep_and_preflight() {
     assert_eq!(r.json()["restored_count"], 1);
     assert!(root.join("sub/a.jpg").exists());
     server.shutdown();
+}
+
+#[test]
+fn review_session_exposes_exif_dt_and_flow_b_roles() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().join("photos");
+    let cache_dir = tmp.path().join("cache");
+    let plain = encode_jpeg(&scene_a(160, 120), 90);
+    let with_exif = add_exif(&plain, 6, "2019:05:07 12:34:56");
+    write_file(&root.join("with_exif.jpg"), &with_exif);
+    write_file(&root.join("copy.jpg"), &with_exif);
+
+    let prepared =
+        session::prepare_flow_a(std::slice::from_ref(&root), None, 1, &cache_dir).unwrap();
+    let rec = prepared
+        .session
+        .groups
+        .iter()
+        .flat_map(|g| g.records.iter())
+        .find(|r| r.path.ends_with("with_exif.jpg"))
+        .expect("record present");
+    assert_eq!(rec.exif_dt.as_deref(), Some("2019-05-07 12:34:56"));
+    assert_eq!(rec.role, "", "Flow A records have no Flow B role");
 }
 
 #[test]

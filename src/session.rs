@@ -46,6 +46,12 @@ pub struct ReviewRecord {
     /// with the same policy the mover uses, without reserving anything on disk).
     #[serde(default)]
     pub destination: String,
+    /// Flow B role: `organised` or `backlog` (empty for Flow A).
+    #[serde(default)]
+    pub role: String,
+    /// EXIF DateTimeOriginal (normalized `YYYY-MM-DD HH:MM:SS`), if present.
+    #[serde(default)]
+    pub exif_dt: Option<String>,
 }
 
 /// A file moved by a resolve / bulk action (for display and responses).
@@ -282,6 +288,8 @@ fn review_record(
         badges: companion_badges(&rec.path, dir_cache),
         sha256: rec.sha256.clone(),
         destination: String::new(),
+        role: String::new(),
+        exif_dt: rec.exif_dt.clone(),
     }
 }
 
@@ -551,8 +559,10 @@ pub fn prepare_flow_b(
     for m in &plan.near {
         let keep_is_org = m.keep_path == m.organized.path;
         let reason = &m.keep_reason;
-        let org_rec = review_record(&m.organized, keep_is_org, reason, &mut dir_cache);
-        let backlog_rec = review_record(&m.backlog, !keep_is_org, reason, &mut dir_cache);
+        let mut org_rec = review_record(&m.organized, keep_is_org, reason, &mut dir_cache);
+        let mut backlog_rec = review_record(&m.backlog, !keep_is_org, reason, &mut dir_cache);
+        org_rec.role = "organised".to_string();
+        backlog_rec.role = "backlog".to_string();
         let suggested_ids: Vec<String> = [org_rec.id.clone(), backlog_rec.id.clone()]
             .into_iter()
             .filter(|id| {
@@ -919,7 +929,7 @@ pub fn resolve_group(
     let updated = session.groups[idx].clone();
     let undo_command = manifest_path
         .as_ref()
-        .map(|m| format!("photodedupe undo {m}"));
+        .map(|m| format!("photodedupe undo {}", util::shell_quote(m)));
     Ok(json!({
         "group": updated,
         "groups": [updated],
@@ -1015,7 +1025,7 @@ pub fn bulk_exact(session: &mut ReviewSession, cache_dir: &Path) -> Result<Value
     write_run_summary(&manifest, session, "bulk_exact", &detail, &all_infos)
         .map_err(ActionError::Internal)?;
     let manifest_path = util::path_to_string(&manifest.moves_path);
-    let undo_command = format!("photodedupe undo {manifest_path}");
+    let undo_command = format!("photodedupe undo {}", util::shell_quote(&manifest_path));
     session.actions.push(ActionEntry {
         manifest: manifest_path.clone(),
         kind: "bulk".to_string(),
