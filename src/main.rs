@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Result, bail};
 use clap::{Parser, Subcommand};
 use photodedupe::cache;
 use photodedupe::matcher::{
@@ -7,8 +7,11 @@ use photodedupe::matcher::{
 };
 use photodedupe::mover;
 use photodedupe::scanner::{ScanOptions, format_scan_summary, run_scan};
+use photodedupe::server::{ServerOptions, start_server};
+use photodedupe::session::{self, PreparedSession};
 use std::io::Write;
 use std::path::PathBuf;
+use std::process::{Command as ProcessCommand, Stdio};
 
 #[derive(Parser)]
 #[command(
@@ -39,6 +42,24 @@ enum Command {
         #[arg(long, value_name = "DIR")]
         out: Option<PathBuf>,
     },
+    /// Flow A: scan, group duplicates and serve the local review UI
+    Review {
+        /// Directories to scan and review
+        #[arg(required = true, value_name = "DIR")]
+        dirs: Vec<PathBuf>,
+        /// Dedupe root (default: <first root>/_photodedupe/dedupe)
+        #[arg(long, value_name = "DIR")]
+        out: Option<PathBuf>,
+        /// Port to bind on 127.0.0.1 (0 = ephemeral, default 0)
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        /// Do not open the browser with xdg-open
+        #[arg(long)]
+        no_open: bool,
+        /// Worker threads (default 4)
+        #[arg(long, default_value_t = 4)]
+        workers: usize,
+    },
     /// Flow B: match backlog photos against an organised tree (dry-run by default)
     Match {
         /// Organised (authoritative) tree
@@ -50,6 +71,15 @@ enum Command {
         /// Move exact sha256 matches (near matches are never moved)
         #[arg(long)]
         apply: bool,
+        /// Serve the review UI for perceptual near matches (cannot combine with --apply)
+        #[arg(long)]
+        ui: bool,
+        /// Port to bind on 127.0.0.1 for --ui (0 = ephemeral, default 0)
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        /// Do not open the browser with xdg-open (--ui)
+        #[arg(long)]
+        no_open: bool,
         /// Dedupe root (default: <backlog>/_photodedupe/dedupe)
         #[arg(long, value_name = "DIR")]
         out: Option<PathBuf>,
@@ -63,6 +93,48 @@ enum Command {
         #[arg(value_name = "MANIFEST")]
         manifest: PathBuf,
     },
+}
+
+fn open_browser(url: &str) {
+    let _ = ProcessCommand::new("xdg-open")
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
+}
+
+fn serve_prepared(
+    prepared: PreparedSession,
+    cache_dir: PathBuf,
+    port: u16,
+    no_open: bool,
+) -> Result<()> {
+    println!("{}", prepared.preflight);
+    if prepared.resumed {
+        println!(
+            "Resuming review session {} ({} group(s), {} open).",
+            prepared.session.session_id,
+            prepared.session.groups.len(),
+            prepared.session.summary.open_groups
+        );
+    }
+    let token = session::make_token();
+    let server = start_server(ServerOptions {
+        session: prepared.session,
+        session_path: prepared.session_path,
+        cache_dir,
+        port,
+        token,
+    })?;
+    let url = server.url();
+    println!("Review UI: {url}");
+    let _ = std::io::stdout().flush();
+    if !no_open {
+        open_browser(&url);
+    }
+    server.join();
+    Ok(())
 }
 
 fn run(cli: Cli) -> Result<()> {
@@ -79,13 +151,41 @@ fn run(cli: Cli) -> Result<()> {
             println!("{}", format_scan_summary(&outcome.summary));
             Ok(())
         }
+        Command::Review {
+            dirs,
+            out,
+            port,
+            no_open,
+            workers,
+        } => {
+            let prepared = session::prepare_flow_a(&dirs, out.as_deref(), workers, &cache_dir)?;
+            serve_prepared(prepared, cache_dir, port, no_open)
+        }
         Command::Match {
             organized,
             backlog,
             apply,
+            ui,
+            port,
+            no_open,
             out,
             workers,
         } => {
+            if ui && apply {
+                bail!(
+                    "--ui cannot be combined with --apply: --apply moves exact matches, while --ui reviews near matches; run them separately"
+                );
+            }
+            if ui {
+                let prepared = session::prepare_flow_b(
+                    &organized,
+                    &backlog,
+                    out.as_deref(),
+                    workers,
+                    &cache_dir,
+                )?;
+                return serve_prepared(prepared, cache_dir, port, no_open);
+            }
             let opts = MatchOptions {
                 organized,
                 backlog,

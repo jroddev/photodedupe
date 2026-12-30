@@ -1,0 +1,809 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>photodedupe review</title>
+<style>
+  :root {
+    --bg: #16171a;
+    --panel: #1f2126;
+    --panel-2: #252830;
+    --border: #30343d;
+    --text: #e6e7ea;
+    --muted: #9aa0ab;
+    --accent: #6ea8fe;
+    --accent-2: #4d8ef7;
+    --good: #2f8f5b;
+    --good-bg: #1d3a2b;
+    --warn: #d9a441;
+    --warn-bg: #3d3220;
+    --danger: #e06c75;
+    --radius: 8px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    font-size: 14px;
+    line-height: 1.4;
+  }
+  button {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 6px 12px;
+    font: inherit;
+    cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: var(--accent); }
+  button:disabled { opacity: 0.45; cursor: default; }
+  button.primary { background: var(--accent-2); border-color: var(--accent-2); color: #fff; }
+  button.primary:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); }
+
+  #topbar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding: 10px 18px;
+    background: #1b1d21;
+    border-bottom: 1px solid var(--border);
+  }
+  .brand { font-weight: 700; font-size: 15px; letter-spacing: 0.02em; }
+  .brand span { color: var(--muted); font-weight: 400; margin-left: 6px; }
+  .summary { color: var(--muted); display: flex; gap: 12px; flex-wrap: wrap; }
+  .summary b { color: var(--text); font-weight: 600; }
+  .top-actions { margin-left: auto; display: flex; gap: 8px; }
+
+  #tabs {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 18px;
+    border-bottom: 1px solid var(--border);
+    background: #181a1e;
+    position: sticky;
+    top: 53px;
+    z-index: 9;
+  }
+  .tab { border-radius: 999px; padding: 6px 14px; background: transparent; }
+  .tab.active { background: var(--panel-2); border-color: var(--accent); color: #fff; }
+  .tab .count { color: var(--muted); margin-left: 4px; }
+  #tab-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; color: var(--muted); }
+
+  main#groups { padding: 16px 18px 60px; max-width: 1400px; margin: 0 auto; }
+  .empty { color: var(--muted); padding: 28px; text-align: center; border: 1px dashed var(--border); border-radius: var(--radius); }
+
+  .group-card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    margin-bottom: 18px;
+    padding: 12px;
+  }
+  .group-card.active { border-color: var(--accent); box-shadow: 0 0 0 1px rgba(110,168,254,0.35); }
+  .group-card.state-resolved { opacity: 0.72; }
+  .group-card.state-skipped { opacity: 0.62; }
+  .group-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  .group-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .group-actions { margin-left: auto; display: flex; gap: 8px; }
+  .kind-badge, .state-badge, .badge {
+    display: inline-block;
+    border-radius: 999px;
+    padding: 2px 9px;
+    font-size: 12px;
+    border: 1px solid var(--border);
+    background: var(--panel-2);
+  }
+  .kind-exact { border-color: #4a6fa5; color: #b9d2ff; }
+  .kind-near, .kind-flowb_near { border-color: #7a5aa5; color: #d9c4ff; }
+  .state-open { color: var(--muted); }
+  .state-resolved { border-color: var(--good); color: #9be2bb; background: var(--good-bg); }
+  .state-skipped { border-color: var(--warn); color: #f0cf93; background: var(--warn-bg); }
+  .reclaim { color: var(--muted); font-size: 12px; }
+
+  .record-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 12px;
+  }
+  .record {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+  .record.suggested { border-color: var(--good); }
+  .keep-toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); cursor: pointer; }
+  .keep-toggle input { accent-color: var(--accent-2); }
+  .thumb {
+    width: 100%;
+    height: 190px;
+    object-fit: contain;
+    background: #101114;
+    border-radius: 4px;
+    cursor: zoom-in;
+  }
+  .badges { display: flex; flex-wrap: wrap; gap: 5px; min-height: 4px; }
+  .badge { font-size: 11px; padding: 1px 7px; }
+  .keep-badge { background: var(--good-bg); border-color: var(--good); color: #a8e8c4; }
+  .companion-badge { background: var(--warn-bg); border-color: var(--warn); color: #f3d49a; }
+  .moved-badge { background: #2b2d3a; color: var(--muted); }
+  .path { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; word-break: break-all; color: #d5d8de; }
+  .info { color: var(--muted); font-size: 12px; }
+
+  #toast {
+    position: fixed;
+    left: 50%;
+    bottom: 22px;
+    transform: translateX(-50%) translateY(20px);
+    background: #2a2d35;
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 9px 16px;
+    border-radius: 6px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.15s, transform 0.15s;
+    z-index: 60;
+    max-width: 80vw;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  #toast.error { border-color: var(--danger); color: #ffc0c4; }
+
+  .overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(8, 9, 11, 0.88);
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+  }
+  .overlay.hidden, .hidden { display: none !important; }
+
+  #lightbox .lightbox-inner {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .lightbox-head { display: flex; align-items: center; gap: 12px; }
+  .lightbox-title { font-size: 12px; color: var(--muted); word-break: break-all; flex: 1; }
+  .lightbox-stage {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    background: #0d0e10;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 10px;
+  }
+  .lightbox-stage img.lightbox-img { cursor: zoom-in; display: block; }
+  .lightbox-stage video { max-width: 100%; max-height: 78vh; background: #000; }
+  .lightbox-foot { display: flex; align-items: center; gap: 12px; }
+  .lightbox-caption { flex: 1; color: var(--muted); font-size: 12px; word-break: break-all; }
+
+  #help .help-panel {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px 22px;
+    max-width: 520px;
+    width: 100%;
+  }
+  #help h2 { margin: 0 0 12px; font-size: 16px; }
+  #help table { width: 100%; border-collapse: collapse; }
+  #help td { padding: 4px 6px; vertical-align: top; }
+  #help td.k { width: 130px; color: var(--accent); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  #help .help-foot { margin-top: 14px; display: flex; justify-content: flex-end; }
+</style>
+</head>
+<body>
+<header id="topbar">
+  <div class="brand">photodedupe <span id="flow-label"></span></div>
+  <div id="summary" class="summary"></div>
+  <div class="top-actions">
+    <button id="btn-undo" title="Undo last action (z)">Undo</button>
+    <button id="btn-help" title="Keyboard shortcuts (?)">Keyboard help</button>
+  </div>
+</header>
+<div id="tabs">
+  <button class="tab active" data-tab="exact">Exact <span class="count" id="count-exact"></span></button>
+  <button class="tab" data-tab="near">Near <span class="count" id="count-near"></span></button>
+  <span id="tab-actions"></span>
+</div>
+<main id="groups"></main>
+<div id="toast"></div>
+
+<div id="lightbox" class="overlay hidden">
+  <div class="lightbox-inner">
+    <div class="lightbox-head">
+      <div class="lightbox-title"></div>
+      <button class="lightbox-close">Close (Esc)</button>
+    </div>
+    <div class="lightbox-stage"></div>
+    <div class="lightbox-foot">
+      <button class="lightbox-prev">← Prev</button>
+      <div class="lightbox-caption"></div>
+      <button class="lightbox-next">Next →</button>
+    </div>
+  </div>
+</div>
+
+<div id="help" class="overlay hidden">
+  <div class="help-panel">
+    <h2>Keyboard shortcuts</h2>
+    <table>
+      <tr><td class="k">1 – 9</td><td>Toggle keep for record n in the active group</td></tr>
+      <tr><td class="k">Enter</td><td>Confirm active group (moves non-kept)</td></tr>
+      <tr><td class="k">s</td><td>Skip active group</td></tr>
+      <tr><td class="k">z</td><td>Undo last action</td></tr>
+      <tr><td class="k">j / ↓</td><td>Next group</td></tr>
+      <tr><td class="k">k / ↑</td><td>Previous group</td></tr>
+      <tr><td class="k">?</td><td>Toggle this help</td></tr>
+      <tr><td class="k">Esc</td><td>Close lightbox / help</td></tr>
+      <tr><td class="k">← / →</td><td>In lightbox: previous / next record in group</td></tr>
+      <tr><td class="k">wheel / click</td><td>In lightbox: zoom image</td></tr>
+    </table>
+    <div class="help-foot"><button class="help-close">Close</button></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  var token = new URLSearchParams(location.search).get('token') || '';
+  var session = null;
+  var currentTab = 'exact';
+  var activeGroupId = null;
+  var selections = new Map();
+  var lightboxState = null;
+  var toastTimer = null;
+
+  function el(tag, attrs, children) {
+    var e = document.createElement(tag);
+    if (attrs) {
+      Object.keys(attrs).forEach(function (k) {
+        var v = attrs[k];
+        if (v === undefined || v === null || v === false) return;
+        if (k === 'class') e.className = v;
+        else if (k === 'checked') e.checked = !!v;
+        else if (k === 'disabled') e.disabled = !!v;
+        else if (k === 'text') e.textContent = v;
+        else if (k.indexOf('data-') === 0 || k === 'title' || k === 'src' || k === 'alt' ||
+                 k === 'type' || k === 'loading' || k === 'href' || k === 'target' ||
+                 k === 'controls' || k === 'autoplay' || k === 'playsinline') {
+          e.setAttribute(k, v === true ? '' : v);
+        } else {
+          e[k] = v;
+        }
+      });
+    }
+    if (children !== undefined && children !== null) {
+      var kids = Array.isArray(children) ? children : [children];
+      kids.forEach(function (c) {
+        if (c === null || c === undefined || c === false) return;
+        if (typeof c === 'string' || typeof c === 'number') e.appendChild(document.createTextNode(String(c)));
+        else e.appendChild(c);
+      });
+    }
+    return e;
+  }
+
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+
+  function fmtBytes(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return n + ' B';
+    var units = ['KB', 'MB', 'GB', 'TB'];
+    var v = n / 1024;
+    var i = 0;
+    while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+    return (v >= 10 ? v.toFixed(0) : v.toFixed(1)) + ' ' + units[i];
+  }
+
+  function withToken(url) {
+    return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'token=' + encodeURIComponent(token);
+  }
+
+  function toast(msg, isError) {
+    var t = document.getElementById('toast');
+    t.textContent = msg;
+    t.className = 'show' + (isError ? ' error' : '');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.className = ''; }, 3500);
+  }
+
+  async function api(path, opts) {
+    opts = opts || {};
+    var init = {
+      method: opts.method || 'GET',
+      headers: { 'X-PD-Token': token, 'Content-Type': 'application/json' }
+    };
+    if (opts.body !== undefined) init.body = JSON.stringify(opts.body);
+    var res = await fetch(path, init);
+    var text = await res.text();
+    var data = null;
+    if (text) {
+      try { data = JSON.parse(text); } catch (err) { data = { error: text }; }
+    }
+    if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
+    return data;
+  }
+
+  function kindLabel(kind) {
+    if (kind === 'exact') return 'Exact';
+    if (kind === 'near') return 'Near';
+    if (kind === 'flowb_near') return 'Near · Flow B';
+    return kind;
+  }
+
+  function groupsForTab(tab) {
+    if (!session) return [];
+    if (tab === 'exact') return session.groups.filter(function (g) { return g.kind === 'exact'; });
+    return session.groups.filter(function (g) { return g.kind === 'near' || g.kind === 'flowb_near'; });
+  }
+
+  function initialSelection(g) {
+    var s = new Set();
+    if (g.state === 'resolved' && Array.isArray(g.resolved_keep) && g.resolved_keep.length) {
+      g.resolved_keep.forEach(function (id) { s.add(id); });
+      return s;
+    }
+    g.records.forEach(function (r) { if (r.keep_suggested) s.add(r.id); });
+    if (s.size === 0 && g.records.length) s.add(g.records[0].id);
+    return s;
+  }
+
+  function syncSelections(force) {
+    if (!session) return;
+    session.groups.forEach(function (g) {
+      if (force || !selections.has(g.id)) selections.set(g.id, initialSelection(g));
+    });
+    Array.from(selections.keys()).forEach(function (id) {
+      if (!session.groups.some(function (g) { return g.id === id; })) selections.delete(id);
+    });
+  }
+
+  function groupReclaimable(g) {
+    if (typeof g.reclaimable === 'number' && g.reclaimable > 0) return g.reclaimable;
+    var bytes = 0;
+    g.records.forEach(function (r) { if (!r.keep_suggested) bytes += r.size; });
+    return bytes;
+  }
+
+  function ensureActive() {
+    var visible = groupsForTab(currentTab);
+    if (!visible.some(function (g) { return g.id === activeGroupId; })) {
+      var open = visible.find(function (g) { return g.state === 'open'; });
+      activeGroupId = open ? open.id : (visible.length ? visible[0].id : null);
+    }
+  }
+
+  function activeGroup() {
+    if (!session) return null;
+    return session.groups.find(function (g) { return g.id === activeGroupId; }) || null;
+  }
+
+  function renderSummary() {
+    var box = document.getElementById('summary');
+    clear(box);
+    var s = session.summary || {};
+    var nearTotal = (s.near_groups || 0) + (s.flowb_near_groups || 0);
+    function item(label, value) {
+      var span = el('span');
+      span.appendChild(el('b', null, [String(value)]));
+      span.appendChild(document.createTextNode(' ' + label));
+      box.appendChild(span);
+    }
+    item('exact', s.exact_groups || 0);
+    item('near', nearTotal);
+    item('open', s.open_groups || 0);
+    item('resolved', s.resolved_groups || 0);
+    item('skipped', s.skipped_groups || 0);
+    item('reclaimable', fmtBytes(s.reclaimable_bytes || 0));
+    if (s.moved_files) item('moved', s.moved_files + ' (' + fmtBytes(s.moved_bytes || 0) + ')');
+  }
+
+  function renderTabs() {
+    document.querySelectorAll('.tab').forEach(function (btn) {
+      btn.classList.toggle('active', btn.getAttribute('data-tab') === currentTab);
+    });
+    var exact = groupsForTab('exact');
+    var near = groupsForTab('near');
+    var openExact = exact.filter(function (g) { return g.state === 'open'; }).length;
+    var openNear = near.filter(function (g) { return g.state === 'open'; }).length;
+    document.getElementById('count-exact').textContent = '(' + openExact + '/' + exact.length + ')';
+    document.getElementById('count-near').textContent = '(' + openNear + '/' + near.length + ')';
+
+    var actions = document.getElementById('tab-actions');
+    clear(actions);
+    if (currentTab === 'exact') {
+      if (session.flow === 'match') {
+        actions.appendChild(el('span', null, ['Exact matches are handled by the CLI: photodedupe match --apply']));
+      } else {
+        var btn = el('button', { class: 'primary', id: 'btn-bulk' }, ['Bulk apply exact suggestions']);
+        btn.disabled = openExact === 0;
+        btn.addEventListener('click', bulkApplyExact);
+        actions.appendChild(btn);
+      }
+    }
+  }
+
+  function renderGroup(g) {
+    var sel = selections.get(g.id) || initialSelection(g);
+    var card = el('section', {
+      class: 'group-card' + (g.id === activeGroupId ? ' active' : '') + (g.state !== 'open' ? ' state-' + g.state : ''),
+      'data-group-id': g.id
+    });
+    card.addEventListener('click', function (e) {
+      if (e.target.closest('button,input,a,img')) return;
+      if (activeGroupId !== g.id) {
+        activeGroupId = g.id;
+        render();
+      }
+    });
+
+    var head = el('div', { class: 'group-head' });
+    var meta = el('div', { class: 'group-meta' });
+    meta.appendChild(el('span', { class: 'kind-badge kind-' + g.kind }, [kindLabel(g.kind)]));
+    meta.appendChild(el('span', { class: 'state-badge state-' + g.state }, [g.state]));
+    if (g.state === 'open') {
+      meta.appendChild(el('span', { class: 'reclaim' }, ['reclaimable ' + fmtBytes(groupReclaimable(g))]));
+    }
+    head.appendChild(meta);
+
+    if (g.state === 'open') {
+      var actions = el('div', { class: 'group-actions' });
+      var confirmBtn = el('button', { class: 'primary', title: 'Confirm (Enter)' }, ['Confirm']);
+      confirmBtn.addEventListener('click', function (e) { e.stopPropagation(); confirmGroup(g.id); });
+      var skipBtn = el('button', { title: 'Skip (s)' }, ['Skip']);
+      skipBtn.addEventListener('click', function (e) { e.stopPropagation(); skipGroup(g.id); });
+      actions.appendChild(confirmBtn);
+      actions.appendChild(skipBtn);
+      head.appendChild(actions);
+    }
+    card.appendChild(head);
+
+    var grid = el('div', { class: 'record-grid' });
+    g.records.forEach(function (rec, idx) {
+      var recEl = el('div', { class: 'record' + (rec.keep_suggested ? ' suggested' : '') });
+      var cb = el('input', {
+        type: 'checkbox',
+        class: 'keep-check',
+        'data-record-id': rec.id,
+        checked: sel.has(rec.id),
+        disabled: g.state !== 'open'
+      });
+      cb.addEventListener('change', function () {
+        var set = selections.get(g.id);
+        if (!set) { set = initialSelection(g); selections.set(g.id, set); }
+        if (cb.checked) set.add(rec.id); else set.delete(rec.id);
+      });
+      var toggle = el('label', { class: 'keep-toggle' });
+      toggle.appendChild(cb);
+      toggle.appendChild(document.createTextNode(' keep #' + (idx + 1)));
+      recEl.appendChild(toggle);
+
+      var img = el('img', {
+        class: 'thumb',
+        src: withToken(rec.thumb_url),
+        alt: rec.path,
+        loading: 'lazy'
+      });
+      img.addEventListener('click', function (e) {
+        e.stopPropagation();
+        openLightbox(g.id, idx);
+      });
+      recEl.appendChild(img);
+
+      var badges = el('div', { class: 'badges' });
+      if (rec.keep_suggested) {
+        var text = 'Suggested keep' + (rec.keep_reason ? ': ' + rec.keep_reason : '');
+        badges.appendChild(el('span', { class: 'badge keep-badge', title: text }, [text]));
+      }
+      (rec.badges || []).forEach(function (b) {
+        badges.appendChild(el('span', { class: 'badge companion-badge' }, [b]));
+      });
+      if (g.state === 'resolved' && Array.isArray(g.moved) && g.moved.some(function (m) { return m.src === rec.path; })) {
+        badges.appendChild(el('span', { class: 'badge moved-badge' }, ['moved']));
+      }
+      recEl.appendChild(badges);
+
+      recEl.appendChild(el('div', { class: 'path', title: rec.path }, [rec.path]));
+      recEl.appendChild(el('div', { class: 'info' }, [
+        rec.width + '×' + rec.height + ' · ' + fmtBytes(rec.size)
+      ]));
+      grid.appendChild(recEl);
+    });
+    card.appendChild(grid);
+    return card;
+  }
+
+  function render() {
+    if (!session) return;
+    document.getElementById('flow-label').textContent =
+      session.flow === 'match' ? 'Flow B · match --ui' : 'Flow A · review';
+    renderSummary();
+    renderTabs();
+    ensureActive();
+    var main = document.getElementById('groups');
+    clear(main);
+    var visible = groupsForTab(currentTab);
+    if (!visible.length) {
+      var msg = currentTab === 'exact'
+        ? (session.flow === 'match'
+            ? 'No exact groups in the Flow B UI — run photodedupe match --apply for exact copies.'
+            : 'No exact duplicate groups.')
+        : 'No near-duplicate groups.';
+      main.appendChild(el('div', { class: 'empty' }, [msg]));
+      return;
+    }
+    visible.forEach(function (g) { main.appendChild(renderGroup(g)); });
+  }
+
+  function applyGroups(groups, summary) {
+    if (!session) return;
+    if (Array.isArray(groups)) {
+      groups.forEach(function (ug) {
+        var idx = session.groups.findIndex(function (g) { return g.id === ug.id; });
+        if (idx >= 0) session.groups[idx] = ug; else session.groups.push(ug);
+        selections.set(ug.id, initialSelection(ug));
+      });
+    }
+    if (summary) session.summary = summary;
+    render();
+  }
+
+  async function confirmGroup(id) {
+    var g = session.groups.find(function (x) { return x.id === id; });
+    if (!g || g.state !== 'open') return;
+    var set = selections.get(id) || initialSelection(g);
+    var keep = Array.from(set);
+    if (!keep.length) { toast('Select at least one record to keep', true); return; }
+    try {
+      var data = await api('/api/group/' + encodeURIComponent(id) + '/resolve', {
+        method: 'POST',
+        body: { keep: keep }
+      });
+      applyGroups(data.groups || [data.group], data.summary);
+      toast('Moved ' + (data.moved_files || 0) + ' file(s) to dedupe');
+    } catch (err) {
+      toast('Resolve failed: ' + err.message, true);
+    }
+  }
+
+  async function skipGroup(id) {
+    try {
+      var data = await api('/api/group/' + encodeURIComponent(id) + '/skip', {
+        method: 'POST',
+        body: {}
+      });
+      applyGroups(data.groups || [data.group], data.summary);
+      toast('Group skipped');
+    } catch (err) {
+      toast('Skip failed: ' + err.message, true);
+    }
+  }
+
+  async function undoLast() {
+    try {
+      var data = await api('/api/undo', { method: 'POST', body: {} });
+      applyGroups(data.groups || [], data.summary);
+      if (data.restored_count > 0) toast('Restored ' + data.restored_count + ' file(s)');
+      else if (data.failures && data.failures.length) toast('Undo failed for ' + data.failures.length + ' file(s)', true);
+      else toast('Nothing to undo');
+    } catch (err) {
+      toast('Undo failed: ' + err.message, true);
+    }
+  }
+
+  async function bulkApplyExact() {
+    var open = groupsForTab('exact').filter(function (g) { return g.state === 'open'; });
+    if (!open.length) return;
+    var files = 0, bytes = 0;
+    open.forEach(function (g) {
+      g.records.forEach(function (r) {
+        if (!r.keep_suggested) { files++; bytes += r.size; }
+      });
+    });
+    var ok = window.confirm(
+      'Apply the suggested keep to ' + open.length + ' exact group(s)?\n' +
+      files + ' file(s) will be moved (' + fmtBytes(bytes) + ').'
+    );
+    if (!ok) return;
+    try {
+      var data = await api('/api/exact/bulk', { method: 'POST', body: {} });
+      applyGroups(data.groups || [], data.summary);
+      toast('Moved ' + (data.moved_files || 0) + ' file(s) from ' + (data.groups_resolved || []).length + ' group(s)');
+    } catch (err) {
+      toast('Bulk apply failed: ' + err.message, true);
+    }
+  }
+
+  function toggleKeepByIndex(idx) {
+    var g = activeGroup();
+    if (!g || g.state !== 'open') return;
+    var rec = g.records[idx];
+    if (!rec) return;
+    var set = selections.get(g.id);
+    if (!set) { set = initialSelection(g); selections.set(g.id, set); }
+    if (set.has(rec.id)) set.delete(rec.id); else set.add(rec.id);
+    var cb = document.querySelector('.group-card[data-group-id="' + g.id + '"] input[data-record-id="' + rec.id + '"]');
+    if (cb) cb.checked = set.has(rec.id);
+  }
+
+  function moveActive(delta) {
+    var visible = groupsForTab(currentTab);
+    if (!visible.length) return;
+    var idx = visible.findIndex(function (g) { return g.id === activeGroupId; });
+    if (idx < 0) idx = 0; else idx = Math.max(0, Math.min(visible.length - 1, idx + delta));
+    activeGroupId = visible[idx].id;
+    render();
+    var card = document.querySelector('.group-card.active');
+    if (card) card.scrollIntoView({ block: 'nearest' });
+  }
+
+  function openLightbox(groupId, index) {
+    lightboxState = { groupId: groupId, index: index, scale: 1 };
+    document.getElementById('lightbox').classList.remove('hidden');
+    renderLightbox();
+  }
+
+  function closeLightbox() {
+    var lb = document.getElementById('lightbox');
+    lb.classList.add('hidden');
+    var stage = lb.querySelector('.lightbox-stage');
+    stage.onwheel = null;
+    clear(stage);
+    lightboxState = null;
+  }
+
+  function stepLightbox(delta) {
+    if (!lightboxState || !session) return;
+    var g = session.groups.find(function (x) { return x.id === lightboxState.groupId; });
+    if (!g || !g.records.length) return;
+    var n = g.records.length;
+    lightboxState.index = (lightboxState.index + delta + n) % n;
+    lightboxState.scale = 1;
+    renderLightbox();
+  }
+
+  function renderLightbox() {
+    if (!lightboxState || !session) return;
+    var lb = document.getElementById('lightbox');
+    var stage = lb.querySelector('.lightbox-stage');
+    var title = lb.querySelector('.lightbox-title');
+    var caption = lb.querySelector('.lightbox-caption');
+    var g = session.groups.find(function (x) { return x.id === lightboxState.groupId; });
+    if (!g) { closeLightbox(); return; }
+    var rec = g.records[lightboxState.index];
+    if (!rec) { closeLightbox(); return; }
+    clear(stage);
+    title.textContent = rec.path + '  (' + (lightboxState.index + 1) + ' / ' + g.records.length + ')';
+    caption.textContent = rec.width + '×' + rec.height + ' · ' + fmtBytes(rec.size) + ' · ' + rec.path;
+    var url = withToken(rec.full_url);
+    var isVideo = /\.(mp4|mov|m4v|3gp|avi)$/i.test(rec.path);
+    stage.onwheel = null;
+    if (isVideo) {
+      var video = el('video', { src: url, controls: true, autoplay: true, playsinline: true });
+      stage.appendChild(video);
+      return;
+    }
+    var img = el('img', { class: 'lightbox-img', src: url, alt: rec.path });
+    function applyZoom() {
+      if (!img.naturalWidth) return;
+      img.style.width = Math.round(img.naturalWidth * lightboxState.scale) + 'px';
+      img.style.height = 'auto';
+      img.style.maxWidth = 'none';
+    }
+    img.addEventListener('load', applyZoom);
+    img.addEventListener('click', function () {
+      lightboxState.scale = lightboxState.scale === 1 ? 2 : 1;
+      applyZoom();
+    });
+    stage.onwheel = function (e) {
+      e.preventDefault();
+      var factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+      lightboxState.scale = Math.min(8, Math.max(0.2, lightboxState.scale * factor));
+      applyZoom();
+    };
+    stage.appendChild(img);
+    applyZoom();
+  }
+
+  function toggleHelp(show) {
+    var h = document.getElementById('help');
+    if (show === undefined) show = h.classList.contains('hidden');
+    h.classList.toggle('hidden', !show);
+  }
+
+  function onKeyDown(e) {
+    if (e.target && /^(TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+    if (e.target && e.target.tagName === 'INPUT' && e.target.type !== 'checkbox') return;
+    if (lightboxState) {
+      if (e.key === 'Escape') { closeLightbox(); e.preventDefault(); }
+      else if (e.key === 'ArrowLeft') { stepLightbox(-1); e.preventDefault(); }
+      else if (e.key === 'ArrowRight') { stepLightbox(1); e.preventDefault(); }
+      else if (e.key === '?') { toggleHelp(); e.preventDefault(); }
+      return;
+    }
+    if (e.key === '?') { toggleHelp(); e.preventDefault(); return; }
+    if (e.key === 'Escape') { toggleHelp(false); return; }
+    if (e.key >= '1' && e.key <= '9') { toggleKeepByIndex(parseInt(e.key, 10) - 1); e.preventDefault(); return; }
+    if (e.key === 'Enter') {
+      var g = activeGroup();
+      if (g && g.state === 'open') confirmGroup(g.id);
+      e.preventDefault();
+      return;
+    }
+    if (e.key === 's' || e.key === 'S') {
+      var gs = activeGroup();
+      if (gs && gs.state === 'open') skipGroup(gs.id);
+      e.preventDefault();
+      return;
+    }
+    if (e.key === 'z' || e.key === 'Z') { undoLast(); e.preventDefault(); return; }
+    if (e.key === 'j' || e.key === 'ArrowDown') { moveActive(1); e.preventDefault(); return; }
+    if (e.key === 'k' || e.key === 'ArrowUp') { moveActive(-1); e.preventDefault(); return; }
+  }
+
+  function bindUi() {
+    document.querySelectorAll('.tab').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var tab = btn.getAttribute('data-tab');
+        if (tab === currentTab) return;
+        currentTab = tab;
+        activeGroupId = null;
+        render();
+      });
+    });
+    document.getElementById('btn-undo').addEventListener('click', undoLast);
+    document.getElementById('btn-help').addEventListener('click', function () { toggleHelp(); });
+    document.querySelector('#help .help-close').addEventListener('click', function () { toggleHelp(false); });
+    document.querySelector('.lightbox-close').addEventListener('click', closeLightbox);
+    document.querySelector('.lightbox-prev').addEventListener('click', function () { stepLightbox(-1); });
+    document.querySelector('.lightbox-next').addEventListener('click', function () { stepLightbox(1); });
+    document.addEventListener('keydown', onKeyDown);
+  }
+
+  async function load() {
+    bindUi();
+    try {
+      session = await api('/api/session');
+      syncSelections(true);
+      var hasExact = groupsForTab('exact').length > 0;
+      var hasNear = groupsForTab('near').length > 0;
+      if (session.flow === 'match' || (!hasExact && hasNear)) currentTab = 'near';
+      ensureActive();
+      render();
+    } catch (err) {
+      var main = document.getElementById('groups');
+      clear(main);
+      main.appendChild(el('div', { class: 'empty' }, ['Failed to load session: ' + err.message]));
+    }
+  }
+
+  load();
+})();
+</script>
+</body>
+</html>

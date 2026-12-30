@@ -16,7 +16,9 @@ Target: local tool run on the laptop (not hosted). Single binary `photodedupe`.
 
 ## Data model (SQLite cache on local SSD)
 
-Cache DB and thumbnails under `~/.cache/photodedupe/` — never on the NAS.
+Cache DB, thumbnails (`thumbs/<sha256>.jpg`) and review sessions (`reviews/<session-id>.json`)
+under `~/.cache/photodedupe/` — never on the NAS. A session id is derived from the flow, roots
+and dedupe root, so restarting the same review resumes its group states and undo stack.
 
 `files` table: `path` PK, `size`, `mtime_sec`, `sha256`, `phash`, `rgb16` BLOB (16x16x3 = 768 bytes),
 `width`, `height`, `exif_dt` (nullable text), `status` (ok|skipped), `skip_reason`, `indexed_at`.
@@ -130,10 +132,28 @@ Acceptance:
 - corrupt files are skipped and reported, scan does not abort;
 - `cargo test` green, `cargo clippy` clean.
 
-### P1 — review web UI (Flow A + Flow B perceptual)
-- `review <dir...>` and `match --ui` sharing a `tiny_http` server on 127.0.0.1.
-- Exact tab with confirmed bulk apply; Near tab with multi-keep, Keep All/Skip, lightbox,
-  suggested-keep badge + reason, companion `.MOV`/`.AAE` badge, live undo, keyboard shortcuts.
+### P1 — review web UI (Flow A + Flow B perceptual) — implemented
+- `review <dir...>` and `match --ui` sharing a small std `TcpListener` HTTP/1.1 server on
+  `127.0.0.1` only (no new crate; the task allowed tiny_http or a std server). All HTML/CSS/JS
+  is embedded from `assets/review.html` via `include_str!`; no CDN, no external URLs.
+- Per-run 32-hex token required on the page (`?token=`) and API calls (`X-PD-Token` header or
+  JSON/query token); mutations without it are 403. Endpoints: `GET /`, `GET /api/session`,
+  `GET /thumb/<id>` (512px cached JPEG under `<cache>/thumbs/`), `GET /file/<id>` (original
+  bytes with `Accept-Ranges: bytes` + 206 Range support for zoom/video), `POST
+  /api/group/<id>/resolve`, `POST /api/group/<id>/skip`, `POST /api/exact/bulk`, `POST
+  /api/undo`. Threaded per connection so thumbnails do not block actions.
+- Exact tab with confirmed bulk apply; Near tab with multi-keep checkboxes, Confirm/Skip,
+  lightbox (image zoom/scroll, `<video>` for video mime types, arrow keys between records),
+  suggested-keep badge + reason, companion `.MOV`/`.AAE` badge, live undo (stack of run
+  manifests), keyboard shortcuts (`1`–`9`, Enter, `s`, `z`, `j`/`k`/arrows, `?`).
+- Session state persisted after every action to `<cache>/reviews/<session-id>.json`; restarting
+  the same review resumes resolved/skipped groups and the undo stack. Session groups use
+  `kind`: `exact` | `near` | `flowb_near`, `state`: `open` | `resolved` | `skipped`.
+- Flow A dedupe layout: `<out>` or `<first root>/_photodedupe/dedupe`; single root
+  `<dedupe>/<rel>`, multiple roots `<dedupe>/<root-basename>/<rel>`. Flow B near moves backlog
+  files to `<dedupe>/<backlog-rel>` (if the backlog copy is kept instead, the organised file
+  lands under `<dedupe>/<organized-basename>/<organized-rel>`). All moves reuse the shared safe
+  mover and write a normal run manifest + summary.
 - Acceptance: HEIC-free corpus; WhatsApp-recompressed vs original pair reviewable; zero source
   file reads during grouping (all from cache/thumbs).
 
