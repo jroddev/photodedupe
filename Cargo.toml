@@ -1,0 +1,29 @@
+[package]
+name = "photodedupe"
+version = "0.1.0"
+edition = "2024"
+description = "Find and safely collapse duplicate photos across directory trees"
+license = "MIT"
+
+[lib]
+name = "photodedupe"
+path = "src/lib.rs"
+
+[[bin]]
+name = "photodedupe"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp", "tiff"] }
+kamadak-exif = "0.6"
+rayon = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+walkdir = "2"
+
+[dev-dependencies]
+tempfile = "3"
